@@ -1,0 +1,8 @@
+#!/bin/sh
+# Git-level guard (RULES.md §3): no commits from inside Claude Code. People are not affected.
+if [ -n "$CLAUDECODE" ]; then
+  echo "pre-commit: blocked, this commit was started from inside Claude Code (RULES.md §3)." >&2
+  echo "Commit from your own Git Bash window instead." >&2
+  exit 1
+fi
+exit 0

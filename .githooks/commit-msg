@@ -1,0 +1,7 @@
+#!/bin/sh
+# Rejects commit messages that would credit Claude on GitHub (RULES.md §3).
+if grep -qiE 'co-authored-by:.*(claude|anthropic)|noreply@anthropic\.com|generated with \[?claude' "$1"; then
+  echo "commit-msg: remove the Claude co-author / 'Generated with Claude Code' lines (RULES.md §3)." >&2
+  exit 1
+fi
+exit 0

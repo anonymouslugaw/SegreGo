@@ -1,0 +1,13 @@
+#!/bin/sh
+# Git-level guard (RULES.md §3). Git runs this before any branch or tag moves: commit,
+# merge, pull, rebase, reset, cherry-pick, new branch. Inside Claude Code it refuses
+# them all, even if the command was spelled in a way the other checks missed.
+# People are not affected. Git passes the changes on stdin; we read and ignore them.
+cat > /dev/null
+[ "$1" = "prepared" ] || exit 0
+if [ -n "$CLAUDECODE" ]; then
+  echo "reference-transaction: blocked, git tried to move a branch from inside Claude Code (RULES.md §3)." >&2
+  echo "Run this git command yourself in your own Git Bash window." >&2
+  exit 1
+fi
+exit 0

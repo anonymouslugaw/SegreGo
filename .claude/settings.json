@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "attribution": { "commit": "", "pr": "", "sessionUrl": false },
+  "permissions": {
+    "deny": [
+      "Bash(git add*)", "Bash(git commit*)", "Bash(git push*)", "Bash(git pull*)", "Bash(git fetch*)",
+      "Bash(git merge*)", "Bash(git rebase*)", "Bash(git cherry-pick*)", "Bash(git revert*)",
+      "Bash(git am*)", "Bash(git tag*)", "Bash(git stash*)", "Bash(git reset*)",
+      "Bash(git update-ref*)", "Bash(git remote*)", "Bash(git config*)", "Bash(git worktree*)",
+      "Bash(git filter-branch*)", "Bash(git notes*)", "Bash(git replace*)",
+      "Bash(git -C*)", "Bash(git -c*)", "Bash(git -p*)", "Bash(git --*)",
+      "Bash(gh*)", "Bash(hub*)",
+      "mcp__github",
+      "Edit(./.git/**)", "Write(./.git/**)",
+      "Edit(./.claude/**)", "Write(./.claude/**)",
+      "Edit(./.githooks/**)", "Write(./.githooks/**)",
+      "Read(./.env)", "Read(./.env.local)", "Read(./.env.*.local)",
+      "Read(./supabase/.env)", "Read(./supabase/functions/.env)",
+      "Bash(supabase db reset --linked*)", "Bash(supabase projects delete*)",
+      "Bash(rm -rf*)"
+    ],
+    "ask": [
+      "Bash(supabase db push*)", "Bash(supabase functions deploy*)", "Bash(supabase secrets*)",
+      "Bash(supabase link*)", "Bash(npx supabase*)",
+      "Bash(vercel*)", "Bash(npm install*)", "Bash(npm i *)", "Bash(npm uninstall*)",
+      "Bash(npm --prefix scripts*)",
+      "Bash(curl*)"
+    ],
+    "allow": [
+      "Bash(git status*)", "Bash(git diff*)", "Bash(git log*)", "Bash(git show*)",
+      "Bash(git branch --show-current)", "Bash(git ls-files*)", "Bash(git blame*)",
+      "Bash(npm run typecheck)", "Bash(npm run lint)", "Bash(npm run build)",
+      "Bash(npm test*)", "Bash(npm run test*)", "Bash(npx vitest*)", "Bash(npx tsc --noEmit*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell|mcp__.*",
+        "hooks": [
+          { "type": "command", "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/block-git-writes.mjs\"" }
+        ]
+      }
+    ]
+  }
+}

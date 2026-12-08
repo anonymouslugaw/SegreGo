@@ -1,0 +1,13 @@
+node_modules/
+dist/
+dev-dist/
+.env
+.env.local
+.env.*.local
+supabase/.env
+supabase/functions/.env
+supabase/.temp/
+.claude/settings.local.json
+*.log
+.DS_Store
+coverage/
