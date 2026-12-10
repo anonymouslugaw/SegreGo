@@ -254,7 +254,7 @@ Placeholders: `{brgy}` barangay signature (≤ 14 characters, e.g. `Brgy Maliwan
 | help | `help:{household_id}:{manila_date}` |
 | stop_ack / start_ack / score_ack | `stop_ack:{inbound_id}` / `start_ack:{inbound_id}` / `score_ack:{inbound_id}` |
 
-- SMS-4. Wording changes go through the `sms_templates` table (first loaded by migration `0004_sms_content.sql`; later fixes are new migrations), never hard-coded strings. A Filipino speaker on the team approves every Filipino template (task E10).
+- SMS-4. Wording changes go through the `sms_templates` table (first loaded by migration `0005_sms_content.sql`; later fixes are new migrations), never hard-coded strings. A Filipino speaker on the team approves every Filipino template (task E10).
 
 ## 8. Functional requirements
 

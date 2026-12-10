@@ -124,17 +124,18 @@ No other runtime dependencies without asking (see `RULES.md`).
 │           ├── simulate.test.ts
 │           └── SimulationPage.tsx
 ├── supabase/
-│   ├── config.toml               # verify_jwt = false for send-sms, sms-webhook, cleanup-photos
+│   ├── config.jsonc              # "functions": verify_jwt false for send-sms, sms-webhook, cleanup-photos
 │   ├── migrations/               # see §3.1 for what goes in each file
 │   │   ├── 0001_schema.sql
 │   │   ├── 0002_helpers_rls.sql
-│   │   ├── 0003_crew_api.sql
-│   │   ├── 0004_sms_content.sql
-│   │   ├── 0005_loop.sql
-│   │   ├── 0006_outbox.sql
-│   │   ├── 0007_inbound.sql
-│   │   ├── 0008_risk_nudges.sql
-│   │   └── 0009_scoreboard.sql
+│   │   ├── 0003_table_grants.sql
+│   │   ├── 0004_crew_api.sql
+│   │   ├── 0005_sms_content.sql
+│   │   ├── 0006_loop.sql
+│   │   ├── 0007_outbox.sql
+│   │   ├── 0008_inbound.sql
+│   │   ├── 0009_risk_nudges.sql
+│   │   └── 0010_scoreboard.sql
 │   ├── tests/loop_smoke.sql
 │   └── functions/
 │       ├── _shared/gateway.ts    # send via gateway API
@@ -160,15 +161,16 @@ Migrations follow the build order, so each task adds new files and never edits a
 | --- | --- | --- |
 | `0001_schema.sql` | J1 | §4: extensions, enums, all tables and indexes |
 | `0002_helpers_rls.sql` | J1 | Default-privilege lockdown (§5.9, first two statements), §5.1 helpers and their grants, §6 RLS, §7 storage bucket and policies |
-| `0003_crew_api.sql` | J3 | §5.3 `checks_before_insert` and its trigger (sync needs `local_date` and `barangay_id` filled), §5.6 crew RPCs and their grants |
-| `0004_sms_content.sql` | J4 (wording from PRD §7; changes from E10 go in a later migration) | §7 `sms_templates` and `reason_phrases` rows |
-| `0005_loop.sql` | J4 | §5.2 render and enqueue, §5.3 `checks_after_insert` and its trigger, §5.5 disputes and `expire_stale_oops`, views `purok_weekly` and `resolution_weekly` from §5.8, cron jobs `expire-disputes` and `expire-oops`, grants |
-| `0006_outbox.sql` | J5 | §5.7 outbox RPCs and the kick trigger, `call_function`, cron jobs `send-sms-sweep` and `cleanup-photos` |
-| `0007_inbound.sql` | J6 | §5.4 `handle_inbound` |
-| `0008_risk_nudges.sql` | J7 | View `risk_scores` and `enqueue_nudges` from §5.8, cron job `nudges` |
-| `0009_scoreboard.sql` | J8 | `enqueue_scoreboard` from §5.8, cron job `scoreboard` |
+| `0003_table_grants.sql` | J1 | Table privileges: `authenticated` gets only what the §6 policies need, `anon` none, `service_role` all (automatic grants are off in this project) |
+| `0004_crew_api.sql` | J3 | §5.3 `checks_before_insert` and its trigger (sync needs `local_date` and `barangay_id` filled), §5.6 crew RPCs and their grants |
+| `0005_sms_content.sql` | J4 (wording from PRD §7; changes from E10 go in a later migration) | §7 `sms_templates` and `reason_phrases` rows |
+| `0006_loop.sql` | J4 | §5.2 render and enqueue, §5.3 `checks_after_insert` and its trigger, §5.5 disputes and `expire_stale_oops`, views `purok_weekly` and `resolution_weekly` from §5.8, cron jobs `expire-disputes` and `expire-oops`, grants |
+| `0007_outbox.sql` | J5 | §5.7 outbox RPCs and the kick trigger, `call_function`, cron jobs `send-sms-sweep` and `cleanup-photos` |
+| `0008_inbound.sql` | J6 | §5.4 `handle_inbound` |
+| `0009_risk_nudges.sql` | J7 | View `risk_scores` and `enqueue_nudges` from §5.8, cron job `nudges` |
+| `0010_scoreboard.sql` | J8 | `enqueue_scoreboard` from §5.8, cron job `scoreboard` |
 
-A fix to an already-pushed migration goes in a new file (`0010_fix_<what>.sql`, and so on).
+A fix to an already-pushed migration goes in a new file (`0011_fix_<what>.sql`, and so on).
 
 ---
 
@@ -418,7 +420,7 @@ create table app_errors (
 
 ---
 
-## 5. Database functions and triggers (spread over migrations `0002`–`0009`, see §3.1)
+## 5. Database functions and triggers (spread over migrations `0002`–`0010`, see §3.1)
 
 Every function that bypasses RLS is `security definer` with `set search_path = public`. Execute grants are listed in §5.9.
 
@@ -877,6 +879,8 @@ for each statement execute function kick_send_sms();
 
 ### 5.8 Views, nudges and scoreboard
 
+Each migration that creates a view also runs `grant select on <view> to authenticated;`, because automatic table grants are off in this project (`0003_table_grants.sql`).
+
 ```sql
 -- Risk score: first-pass refusals only, overturned tags excluded, last 8 weeks
 create or replace view risk_scores with (security_invoker = true) as
@@ -1016,19 +1020,19 @@ grant execute on function ping() to anon, authenticated;
 grant execute on function my_crew_id(), my_barangay_id(), is_coordinator_of(uuid),
                          crew_can_check(uuid, uuid), manila_today(), day_name(date, lang_code) to authenticated;
 
--- End of 0003_crew_api.sql:
+-- End of 0004_crew_api.sql:
 grant execute on function get_crew_route(date, boolean), get_sync_receipts(uuid[]),
                          get_crew_thanks(int), set_check_photo(uuid, text) to authenticated;
 
--- End of 0005_loop.sql:
+-- End of 0006_loop.sql:
 grant execute on function decide_dispute(uuid, dispute_status, text) to authenticated;
 
--- 0006 to 0009 grant nothing to anon or authenticated: apply_dispute_decision, claim_outbox,
+-- 0007 to 0010 grant nothing to anon or authenticated: apply_dispute_decision, claim_outbox,
 -- requeue_stuck_outbox, handle_inbound, enqueue_*, expire_*, old_photo_paths, render_sms,
 -- next_pass_date and call_function are for the service role, triggers and pg_cron only.
 ```
 
-Check after `supabase db push`: as an authenticated user, `rpc('claim_outbox')` and `rpc('apply_dispute_decision')` must fail with a permission error.
+Check after `supabase db push --remote`: as an authenticated user, `rpc('claim_outbox')` and `rpc('apply_dispute_decision')` must fail with a permission error.
 
 ---
 
@@ -1093,9 +1097,9 @@ Notes:
 
 ---
 
-## 7. Static data (`0004_sms_content.sql`) and storage (in `0002_helpers_rls.sql`)
+## 7. Static data (`0005_sms_content.sql`) and storage (in `0002_helpers_rls.sql`)
 
-`0004_sms_content.sql` inserts every row of PRD §7.3 (`sms_templates`, 26 rows) and PRD §7.2 (`reason_phrases`, 10 rows: `sms_phrase` from the Filipino/English columns, `crew_label` = the Filipino crew label for both languages) **verbatim**, using `insert ... on conflict (kind, language) do update set body = excluded.body` (and the same for phrases) so a later wording fix is a new migration with the same statements.
+`0005_sms_content.sql` inserts every row of PRD §7.3 (`sms_templates`, 26 rows) and PRD §7.2 (`reason_phrases`, 10 rows: `sms_phrase` from the Filipino/English columns, `crew_label` = the Filipino crew label for both languages) **verbatim**, using `insert ... on conflict (kind, language) do update set body = excluded.body` (and the same for phrases) so a later wording fix is a new migration with the same statements.
 
 Storage part of `0002_helpers_rls.sql`:
 
@@ -1219,7 +1223,7 @@ UI rules: tap targets at least 56 px, body text at least 18 px, dark text on whi
 
 ## 9. Edge Functions
 
-All three are deployed with JWT verification off (`verify_jwt = false` in `supabase/config.toml`) and protect themselves.
+All three are deployed with JWT verification off (`"verify_jwt": false` in `supabase/config.jsonc`) and protect themselves.
 
 ### 9.1 `send-sms`
 
@@ -1403,12 +1407,12 @@ pg_cron runs in UTC. Manila is UTC+8.
 
 | Job name | Cron (UTC) | Manila time | What it runs | Migration |
 | --- | --- | --- | --- | --- |
-| `expire-disputes` | `5 * * * *` | hourly at :05 | `select expire_disputes()` | `0005_loop.sql` |
-| `expire-oops` | `10 16 * * *` | 12:10 AM daily | `select expire_stale_oops()` | `0005_loop.sql` |
-| `send-sms-sweep` | `* * * * *` | every minute | HTTP POST to `send-sms` | `0006_outbox.sql` |
-| `cleanup-photos` | `0 18 * * *` | 2:00 AM daily | HTTP POST to `cleanup-photos` | `0006_outbox.sql` |
-| `nudges` | `0 11 * * *` | 7:00 PM daily | `select enqueue_nudges()` | `0008_risk_nudges.sql` |
-| `scoreboard` | `0 10 * * 0` | 6:00 PM Sunday | `select enqueue_scoreboard()` | `0009_scoreboard.sql` |
+| `expire-disputes` | `5 * * * *` | hourly at :05 | `select expire_disputes()` | `0006_loop.sql` |
+| `expire-oops` | `10 16 * * *` | 12:10 AM daily | `select expire_stale_oops()` | `0006_loop.sql` |
+| `send-sms-sweep` | `* * * * *` | every minute | HTTP POST to `send-sms` | `0007_outbox.sql` |
+| `cleanup-photos` | `0 18 * * *` | 2:00 AM daily | HTTP POST to `cleanup-photos` | `0007_outbox.sql` |
+| `nudges` | `0 11 * * *` | 7:00 PM daily | `select enqueue_nudges()` | `0009_risk_nudges.sql` |
+| `scoreboard` | `0 10 * * 0` | 6:00 PM Sunday | `select enqueue_scoreboard()` | `0010_scoreboard.sql` |
 
 ```sql
 -- Run once by a human in the SQL editor (values are secrets, never committed):
@@ -1423,15 +1427,15 @@ language sql security definer set search_path = public as $$
                  'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret')),
     body    := '{}'::jsonb) $$;
 
--- 0005_loop.sql
+-- 0006_loop.sql
 select cron.schedule('expire-disputes', '5 * * * *',   $$ select expire_disputes() $$);
 select cron.schedule('expire-oops',     '10 16 * * *', $$ select expire_stale_oops() $$);
--- 0006_outbox.sql (call_function above also lives here)
+-- 0007_outbox.sql (call_function above also lives here)
 select cron.schedule('send-sms-sweep',  '* * * * *',   $$ select call_function('send-sms') $$);
 select cron.schedule('cleanup-photos',  '0 18 * * *',  $$ select call_function('cleanup-photos') $$);
--- 0008_risk_nudges.sql
+-- 0009_risk_nudges.sql
 select cron.schedule('nudges',          '0 11 * * *',  $$ select enqueue_nudges() $$);
--- 0009_scoreboard.sql
+-- 0010_scoreboard.sql
 select cron.schedule('scoreboard',      '0 10 * * 0',  $$ select enqueue_scoreboard() $$);
 ```
 
@@ -1488,8 +1492,8 @@ Run from the repo root with `npm --prefix scripts run seed`. `scripts/package.js
 
 | Piece | How | Who runs it |
 | --- | --- | --- |
-| Database | `supabase link --project-ref <ref>` then `supabase db push` | Jace (human) |
-| Edge Functions | `supabase functions deploy send-sms`, `sms-webhook`, `cleanup-photos` (JWT verification off via `config.toml`) | Jace (human) |
+| Database | `supabase link --project-ref <ref>` then `supabase db push --remote` | Jace (human) |
+| Edge Functions | `supabase functions deploy send-sms`, `sms-webhook`, `cleanup-photos` (JWT verification off via `config.jsonc`) | Jace (human) |
 | Secrets | `supabase secrets set KEY=value` for every secret in §11.2 | Jace (human) |
 | Frontend | Vercel project from the GitHub repo; build `npm run build`; output `dist`; env vars from §11.2 | Fiona (human) |
 | Gateway | SMS Gateway for Android on Phone 1, cloud mode; then Jace runs `npm --prefix scripts run register-webhooks` | Fiona, Jace (humans) |

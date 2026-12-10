@@ -54,7 +54,7 @@ Every task card in §6 is split into **phases**. A phase fits in one sitting (ab
 4. **You** run the phase's check (written on the card), look at `git diff`, and save: commit with the message on the card, then push (§4.1).
 5. Type **"next phase"**. Claude Code does phase 2 and stops again. Repeat until the last phase. Same session is fine; if a session gets long or confused, `/clear` and paste the starter prompt again with "continue from phase N".
 6. After the last phase, tick the card's "Done when" list and open a pull request (§4.1). A teammate reviews and merges.
-7. Deploy commands (`supabase db push`, `supabase functions deploy`, `supabase secrets set`) need your approval each time Claude Code proposes one (`RULES.md` §2.2 "ask" list). Prefer running them yourself.
+7. Deploy commands (`supabase db push --remote`, `supabase functions deploy`, `supabase secrets set`) need your approval each time Claude Code proposes one (`RULES.md` §2.2 "ask" list). Prefer running them yourself.
 
 Claude Code never commits or pushes; that's always you. If Claude Code asks a question the specs answer, point it to the section instead of answering from memory.
 
@@ -95,7 +95,7 @@ Use `git push -u origin <branch>` the first time on a branch; after that just `g
 
 **Never** push straight to `main`, and never commit `.env.local` (the `.gitignore` already blocks it). Before every commit, check `git status` for files you didn't mean to add.
 
-**Database phases: dry run before `supabase db push`.** Once a migration is pushed to Supabase it can't be edited (`RULES.md` §6), so test it first. Ask Claude Code for a dry-run script that runs the new migration files and the smoke test inside one transaction ending in `ROLLBACK`, paste it into the Supabase SQL editor, and only run `supabase db push` when it finishes with no errors.
+**Database phases: dry run before `supabase db push --remote`.** Once a migration is pushed to Supabase it can't be edited (`RULES.md` §6), so test it first. Ask Claude Code for a dry-run script that runs the new migration files and the smoke test inside one transaction ending in `ROLLBACK`, paste it into the Supabase SQL editor, and only run `supabase db push --remote` when it finishes with no errors. With Supabase CLI 3.x, always pass `--remote`: without it the CLI targets a local Docker database and fails with "connection refused".
 
 ### 4.2 Working in parallel without waiting
 
@@ -247,19 +247,19 @@ Every card's checklist must be ticked before its pull request is merged. Every c
 
 ### J1 · Schema, RLS, settings
 - **Owner:** Jace · **3 h** · **Due Wed Dec 9** · **Needs:** S1–S5
-- **Files:** `supabase/migrations/0001_schema.sql`, `supabase/migrations/0002_helpers_rls.sql`, `supabase/config.toml`
+- **Files:** `supabase/migrations/0001_schema.sql`, `supabase/migrations/0002_helpers_rls.sql`, `supabase/migrations/0003_table_grants.sql`, `supabase/config.jsonc`
 - **Phases** (save and push at the end of each one, §4.1):
   1. **P1 · Tables** (1 h): Extensions, enums, all tables and indexes in `0001_schema.sql`. *Check:* Dry run of the file in the SQL editor (§4.1): no errors. *Save:* `feat(j1): p1 schema tables`
   2. **P2 · Helpers and security** (1.25 h): Default-privilege lockdown, helper functions, RLS policies and the storage bucket in `0002_helpers_rls.sql`. *Check:* Dry run of both files together: no errors. *Save:* `feat(j1): p2 helpers and RLS`
-  3. **P3 · Push and verify** (45 min): `verify_jwt = false` entries in `supabase/config.toml`; you run `supabase db push`, then the J1 checks below. From now on these two files are frozen. *Check:* Every J1 box below ticked. *Save:* `feat(j1): p3 config and checks`
+  3. **P3 · Push and verify** (45 min): `"verify_jwt": false` entries in `supabase/config.jsonc`, and table privileges in `0003_table_grants.sql` (automatic grants are off in this project); you run `supabase db push --remote`, then the J1 checks below. From now on these three migration files are frozen. *Check:* Every J1 box below ticked. *Save:* `feat(j1): p3 config, table grants and checks`
 - **Done when:**
-  - [ ] `supabase db push` applies both files with no errors
+  - [ ] `supabase db push --remote` applies all three migration files with no errors
   - [ ] `select tablename from pg_tables where schemaname = 'public' and not rowsecurity;` returns no rows
   - [ ] Bucket `check-photos` exists and is private
-  - [ ] `config.toml` has `verify_jwt = false` for `send-sms`, `sms-webhook` and `cleanup-photos`
+  - [ ] `config.jsonc` has `"verify_jwt": false` for `send-sms`, `sms-webhook` and `cleanup-photos`
   - [ ] Signed in as a crew user (made by hand in Auth for this test, then deleted), `select * from households` returns 0 rows
 - **Starter prompt:**
-  > Read RULES.md and task card J1 in BUILD_PLAN.md §6, and work through its phases one at a time, stopping at each save point. Then read ARCHITECTURE.md §3.1, §4, §5.1, §5.9 (the parts for 0002), §6 and §7 (storage). Create `supabase/migrations/0001_schema.sql` and `supabase/migrations/0002_helpers_rls.sql` exactly as specified, in that file split. Add `verify_jwt = false` entries for the three functions in `supabase/config.toml`. Do not create other migration files. When done, list the files, then give me the `supabase db push` command and the SQL checks from BUILD_PLAN.md task J1 so I can run them.
+  > Read RULES.md and task card J1 in BUILD_PLAN.md §6, and work through its phases one at a time, stopping at each save point. Then read ARCHITECTURE.md §3.1, §4, §5.1, §5.9 (the parts for 0002), §6 and §7 (storage). Create `supabase/migrations/0001_schema.sql` and `supabase/migrations/0002_helpers_rls.sql` exactly as specified, in that file split. Add `"verify_jwt": false` entries for the three functions in `supabase/config.jsonc`. Do not create other migration files. When done, list the files, then give me the `supabase db push --remote` command and the SQL checks from BUILD_PLAN.md task J1 so I can run them.
 
 ---
 
@@ -280,47 +280,47 @@ Every card's checklist must be ticked before its pull request is merged. Every c
 
 ### J3 · Sync API (database side)
 - **Owner:** Jace · **1.5 h** · **Due Thu Dec 10** · **Needs:** J2
-- **Files:** `supabase/migrations/0003_crew_api.sql`
+- **Files:** `supabase/migrations/0004_crew_api.sql`
 - **Phases** (save and push at the end of each one, §4.1):
-  1. **P1 · Crew API SQL** (45 min): `0003_crew_api.sql`: `checks_before_insert`, the four RPCs and their grants. *Check:* Dry run: no errors. *Save:* `feat(j3): p1 crew api sql`
-  2. **P2 · Push and verify** (45 min): You run `supabase db push`; save the check queries as `supabase/tests/j3_checks.sql` and run them. *Check:* Every J3 box below ticked. *Save:* `feat(j3): p2 crew api checks`
+  1. **P1 · Crew API SQL** (45 min): `0004_crew_api.sql`: `checks_before_insert`, the four RPCs and their grants. *Check:* Dry run: no errors. *Save:* `feat(j3): p1 crew api sql`
+  2. **P2 · Push and verify** (45 min): You run `supabase db push --remote`; save the check queries as `supabase/tests/j3_checks.sql` and run them. *Check:* Every J3 box below ticked. *Save:* `feat(j3): p2 crew api checks`
 - **Done when:**
   - [ ] As TRUCK1: `get_crew_route('<a Monday>')` returns 600 rows with no phone column; `get_crew_route('<a Tuesday>')` returns 0 rows; with `p_force => true` it returns 600
   - [ ] Inserting the same check twice with `on conflict do nothing` leaves one row; its `local_date` and `barangay_id` are filled by the trigger
   - [ ] As TRUCK1, inserting a check for a TRUCK2 household fails (RLS)
   - [ ] Column names and types of every RPC result match ARCHITECTURE.md §5.6 exactly (Eiko's real `crewApi` is written against that section)
 - **Starter prompt:**
-  > Read RULES.md and task card J3 in BUILD_PLAN.md §6, and work through its phases one at a time, stopping at each save point. Then read ARCHITECTURE.md §3.1, §5.3 (only `checks_before_insert` and its trigger), §5.6 and §5.9 (0003 grants). Create `supabase/migrations/0003_crew_api.sql`. Don't write any frontend code. Give me SQL I can run in the SQL editor, with `set local role authenticated` and a fake `request.jwt.claim.sub`, to tick the J3 checklist.
+  > Read RULES.md and task card J3 in BUILD_PLAN.md §6, and work through its phases one at a time, stopping at each save point. Then read ARCHITECTURE.md §3.1, §5.3 (only `checks_before_insert` and its trigger), §5.6 and §5.9 (0004 grants). Create `supabase/migrations/0004_crew_api.sql`. Don't write any frontend code. Give me SQL I can run in the SQL editor, with `set local role authenticated` and a fake `request.jwt.claim.sub`, to tick the J3 checklist.
 
 ---
 
 ### J4 · Rules engine
 - **Owner:** Jace · **4 h** · **Due Sat Dec 12** · **Needs:** J3 (load whatever PRD §7 says when you start; E10 is due Dec 8, and any later wording change goes in a new migration)
-- **Files:** `supabase/migrations/0004_sms_content.sql`, `supabase/migrations/0005_loop.sql`, `supabase/tests/loop_smoke.sql` (part A)
+- **Files:** `supabase/migrations/0005_sms_content.sql`, `supabase/migrations/0006_loop.sql`, `supabase/tests/loop_smoke.sql` (part A)
 - **Phases** (save and push at the end of each one, §4.1):
-  1. **P1 · SMS wording** (30 min): `0004_sms_content.sql` with all 26 templates and 10 phrases from PRD.md §7 (including E10's changes). *Check:* Row counts 26 and 10 in a dry run. *Save:* `feat(j4): p1 sms content`
-  2. **P2 · Rendering and the check trigger** (1 h): First part of `0005_loop.sql`: `render_sms`, `enqueue_sms`, `checks_after_insert` and its trigger. *Check:* Dry run: no errors. *Save:* `feat(j4): p2 sms queue and check trigger`
-  3. **P3 · Disputes, expiry, views, jobs** (1 h): Rest of `0005_loop.sql`: dispute functions, `expire_stale_oops`, views `purok_weekly` and `resolution_weekly`, two cron jobs, grants. *Check:* Dry run: no errors. *Save:* `feat(j4): p3 disputes views and jobs`
-  4. **P4 · Smoke test and push** (1.5 h): Part A of `supabase/tests/loop_smoke.sql`; dry run of 0004 + 0005 + smoke until green; then you run `supabase db push`. *Check:* Every J4 box below ticked. *Save:* `test(j4): p4 smoke test part A`
+  1. **P1 · SMS wording** (30 min): `0005_sms_content.sql` with all 26 templates and 10 phrases from PRD.md §7 (including E10's changes). *Check:* Row counts 26 and 10 in a dry run. *Save:* `feat(j4): p1 sms content`
+  2. **P2 · Rendering and the check trigger** (1 h): First part of `0006_loop.sql`: `render_sms`, `enqueue_sms`, `checks_after_insert` and its trigger. *Check:* Dry run: no errors. *Save:* `feat(j4): p2 sms queue and check trigger`
+  3. **P3 · Disputes, expiry, views, jobs** (1 h): Rest of `0006_loop.sql`: dispute functions, `expire_stale_oops`, views `purok_weekly` and `resolution_weekly`, two cron jobs, grants. *Check:* Dry run: no errors. *Save:* `feat(j4): p3 disputes views and jobs`
+  4. **P4 · Smoke test and push** (1.5 h): Part A of `supabase/tests/loop_smoke.sql`; dry run of 0005 + 0006 + smoke until green; then you run `supabase db push --remote`. *Check:* Every J4 box below ticked. *Save:* `test(j4): p4 smoke test part A`
 - **Done when:**
   - [ ] `loop_smoke.sql` part A passes inside `begin; … rollback;`: refusal → one tag, 1 strike point, one `oops` SMS row with the exact expected body; same check again → nothing new; next-pass collected → `resolved`; tag set to `recheck_due` then refused → `recheck_failed`, 2 more points, one `recheck_failed` SMS; dispute overturned → strikes for that tag gone, apology SMS; upheld → back to the earlier state; every one of the 26 templates renders at ≤ 160 characters with the longest values from ARCHITECTURE.md §15
   - [ ] A household without consent gets no SMS row, and the check still saves
   - [ ] `expire_disputes()` auto-overturns a dispute whose `due_at` is in the past
   - [ ] Cron jobs `expire-disputes` and `expire-oops` show in `cron.job`
 - **Starter prompt:**
-  > Read RULES.md and task card J4 in BUILD_PLAN.md §6, and work through its phases one at a time, stopping at each save point. Then read PRD.md §6 and §7, then ARCHITECTURE.md §3.1, §5.2, §5.3 (`checks_after_insert`), §5.5, §5.8 (views `purok_weekly` and `resolution_weekly` only), §5.9, §7 and §12. Create `0004_sms_content.sql` with all 26 templates and 10 reason phrases copied verbatim from PRD.md §7.2–§7.3, and `0005_loop.sql`. Then write part A of `supabase/tests/loop_smoke.sql` as described in BUILD_PLAN.md task J4: it must run inside a transaction that rolls back and must `raise exception` on the first failed assertion.
+  > Read RULES.md and task card J4 in BUILD_PLAN.md §6, and work through its phases one at a time, stopping at each save point. Then read PRD.md §6 and §7, then ARCHITECTURE.md §3.1, §5.2, §5.3 (`checks_after_insert`), §5.5, §5.8 (views `purok_weekly` and `resolution_weekly` only), §5.9, §7 and §12. Create `0005_sms_content.sql` with all 26 templates and 10 reason phrases copied verbatim from PRD.md §7.2–§7.3, and `0006_loop.sql`. Then write part A of `supabase/tests/loop_smoke.sql` as described in BUILD_PLAN.md task J4: it must run inside a transaction that rolls back and must `raise exception` on the first failed assertion.
 
 ---
 
 ### J5 · Send worker and delivery webhooks
 - **Owner:** Jace · **3 h** · **Due Sun Dec 13** · **Needs:** J4. Gateway: use Fiona's phone from F2 through cloud mode; if it isn't ready, install the gateway app on your own spare phone for now and swap the credentials later.
-- **Files:** `supabase/migrations/0006_outbox.sql`, `supabase/functions/_shared/{db,gateway,hmac}.ts`, `supabase/functions/send-sms/index.ts`, `supabase/functions/sms-webhook/index.ts` (delivery events only), `supabase/functions/cleanup-photos/index.ts`, `scripts/register-webhooks.ts`
+- **Files:** `supabase/migrations/0007_outbox.sql`, `supabase/functions/_shared/{db,gateway,hmac}.ts`, `supabase/functions/send-sms/index.ts`, `supabase/functions/sms-webhook/index.ts` (delivery events only), `supabase/functions/cleanup-photos/index.ts`, `scripts/register-webhooks.ts`
 - **Human steps:** `supabase secrets set` for every Edge Function secret in ARCHITECTURE.md §11.2 (`SMS_LIVE_MODE=false`, `SMS_QUIET_HOURS=on`, `SMS_ALLOWLIST` = team numbers); deploy the three functions; run `npm --prefix scripts run register-webhooks`.
 - **Phases** (save and push at the end of each one, §4.1):
-  1. **P1 · Outbox SQL and shared helpers** (45 min): `0006_outbox.sql`, `_shared/db.ts`, `_shared/gateway.ts`, `_shared/hmac.ts`. *Check:* Dry run of 0006: no errors. *Save:* `feat(j5): p1 outbox sql and helpers`
-  2. **P2 · Send and cleanup functions** (45 min): `send-sms` and `cleanup-photos`, `config.toml` entries. *Check:* Read both against ARCHITECTURE.md §9.1 and §9.3 (allowlist, quiet hours, 5 attempts, pacing). *Save:* `feat(j5): p2 send-sms and cleanup`
+  1. **P1 · Outbox SQL and shared helpers** (45 min): `0007_outbox.sql`, `_shared/db.ts`, `_shared/gateway.ts`, `_shared/hmac.ts`. *Check:* Dry run of 0007: no errors. *Save:* `feat(j5): p1 outbox sql and helpers`
+  2. **P2 · Send and cleanup functions** (45 min): `send-sms` and `cleanup-photos`, `config.jsonc` entries. *Check:* Read both against ARCHITECTURE.md §9.1 and §9.3 (allowlist, quiet hours, 5 attempts, pacing). *Save:* `feat(j5): p2 send-sms and cleanup`
   3. **P3 · Delivery webhooks and registration** (45 min): `sms-webhook` with the signature check and the sent / delivered / failed events; `scripts/register-webhooks.ts`. *Check:* A request with a wrong signature returns 401 (Claude Code can write a tiny local test). *Save:* `feat(j5): p3 delivery webhooks`
-  4. **P4 · Go live with the allowlist** (45 min, you run the commands): Set secrets, `supabase db push`, deploy the three functions, register webhooks. *Check:* Every J5 box below ticked. *Save:* `fix(j5): p4 fixes from live test (only if anything changed)`
+  4. **P4 · Go live with the allowlist** (45 min, you run the commands): Set secrets, `supabase db push --remote`, deploy the three functions, register webhooks. *Check:* Every J5 box below ticked. *Save:* `fix(j5): p4 fixes from live test (only if anything changed)`
 - **Done when:**
   - [ ] A refusal for `P2-014` (team phone) produces an SMS on that phone within 60 seconds of the check syncing
   - [ ] A row queued for a number not in the allowlist ends as `blocked_allowlist` and nothing is sent
@@ -329,17 +329,17 @@ Every card's checklist must be ticked before its pull request is merged. Every c
   - [ ] During quiet hours (or with a test that fakes the hour) an `oops` row stays `queued` while a `help` row is sent
   - [ ] Cron jobs `send-sms-sweep` and `cleanup-photos` show in `cron.job`
 - **Starter prompt:**
-  > Read RULES.md and task card J5 in BUILD_PLAN.md §6, and work through its phases one at a time, stopping at each save point. Then read ARCHITECTURE.md §5.7, §9.1, §9.2 (only `sms:sent`, `sms:delivered`, `sms:failed` for now; return 200 and ignore `sms:received`), §9.3, §9.4, §11.2, §12 and §13 (`register-webhooks.ts`). Create `0006_outbox.sql`, the three Edge Functions and the shared helpers, and `scripts/register-webhooks.ts` with a `register-webhooks` script in `scripts/package.json`. Never log message bodies with full phone numbers; mask them like `+63 9** *** 1234`. Don't run deploy or secrets commands; list them for me.
+  > Read RULES.md and task card J5 in BUILD_PLAN.md §6, and work through its phases one at a time, stopping at each save point. Then read ARCHITECTURE.md §5.7, §9.1, §9.2 (only `sms:sent`, `sms:delivered`, `sms:failed` for now; return 200 and ignore `sms:received`), §9.3, §9.4, §11.2, §12 and §13 (`register-webhooks.ts`). Create `0007_outbox.sql`, the three Edge Functions and the shared helpers, and `scripts/register-webhooks.ts` with a `register-webhooks` script in `scripts/package.json`. Never log message bodies with full phone numbers; mask them like `+63 9** *** 1234`. Don't run deploy or secrets commands; list them for me.
 
 ---
 
 ### J6 · Inbound webhook
 - **Owner:** Jace · **3 h** · **Due Mon Dec 14** · **Needs:** J5
-- **Files:** `supabase/migrations/0007_inbound.sql`, `supabase/functions/sms-webhook/index.ts` (add `sms:received`), `supabase/tests/loop_smoke.sql` (part B)
+- **Files:** `supabase/migrations/0008_inbound.sql`, `supabase/functions/sms-webhook/index.ts` (add `sms:received`), `supabase/tests/loop_smoke.sql` (part B)
 - **Phases** (save and push at the end of each one, §4.1):
-  1. **P1 · Inbound rules** (1 h): `0007_inbound.sql` with `handle_inbound`. *Check:* Dry run: no errors. *Save:* `feat(j6): p1 handle inbound`
+  1. **P1 · Inbound rules** (1 h): `0008_inbound.sql` with `handle_inbound`. *Check:* Dry run: no errors. *Save:* `feat(j6): p1 handle inbound`
   2. **P2 · Webhook branch** (45 min): `sms:received` branch in `sms-webhook`. *Check:* Read against ARCHITECTURE.md §9.2. *Save:* `feat(j6): p2 received webhook`
-  3. **P3 · Test and deploy** (1.25 h): Part B of the smoke test; dry run; you run `supabase db push` and deploy `sms-webhook`; real-phone checks. *Check:* Every J6 box below ticked. *Save:* `test(j6): p3 smoke test part B`
+  3. **P3 · Test and deploy** (1.25 h): Part B of the smoke test; dry run; you run `supabase db push --remote` and deploy `sms-webhook`; real-phone checks. *Check:* Every J6 box below ticked. *Save:* `test(j6): p3 smoke test part B`
 - **Done when:**
   - [ ] Replying `ayos po` from the team phone gives an `ayos_ack` SMS and the tag becomes `recheck_due`
   - [ ] A second accepted AYOS in the same month (on a new tag) gets `ayos_denied`
@@ -349,39 +349,39 @@ Every card's checklist must be ticked before its pull request is merged. Every c
   - [ ] Replaying the same signed webhook request twice (save one real request and resend it with curl) leaves one `sms_inbound` row and one reply
   - [ ] Smoke test part B (the above in SQL, calling `handle_inbound` directly) passes
 - **Starter prompt:**
-  > Read RULES.md and task card J6 in BUILD_PLAN.md §6, and work through its phases one at a time, stopping at each save point. Then read PRD.md §6.2–§6.9 and §7.1, then ARCHITECTURE.md §5.4, §9.2 (`sms:received`) and §9.4. Create `0007_inbound.sql` with `handle_inbound`, add the `sms:received` branch to `sms-webhook`, and add part B to `supabase/tests/loop_smoke.sql` covering every case in BUILD_PLAN.md task J6.
+  > Read RULES.md and task card J6 in BUILD_PLAN.md §6, and work through its phases one at a time, stopping at each save point. Then read PRD.md §6.2–§6.9 and §7.1, then ARCHITECTURE.md §5.4, §9.2 (`sms:received`) and §9.4. Create `0008_inbound.sql` with `handle_inbound`, add the `sms:received` branch to `sms-webhook`, and add part B to `supabase/tests/loop_smoke.sql` covering every case in BUILD_PLAN.md task J6.
 
 ---
 
 ### J7 · Risk score and nightly nudges
 - **Owner:** Jace · **2 h** · **Due Wed Dec 16** · **Needs:** J6
-- **Files:** `supabase/migrations/0008_risk_nudges.sql`, `supabase/tests/loop_smoke.sql` (part C)
+- **Files:** `supabase/migrations/0009_risk_nudges.sql`, `supabase/tests/loop_smoke.sql` (part C)
 - **Phases** (save and push at the end of each one, §4.1):
-  1. **P1 · Risk score and nudges** (1.25 h): `0008_risk_nudges.sql` and part C of the smoke test. *Check:* Dry run: score 0.800 ± 0.001; second `enqueue_nudges()` queues nothing. *Save:* `feat(j7): p1 risk score and nudges`
-  2. **P2 · Push and check** (45 min): You run `supabase db push`; check the cron job and one real nudge on a team phone if tomorrow is a collection day. *Check:* Every J7 box below ticked. *Save:* `test(j7): p2 nudge checks`
+  1. **P1 · Risk score and nudges** (1.25 h): `0009_risk_nudges.sql` and part C of the smoke test. *Check:* Dry run: score 0.800 ± 0.001; second `enqueue_nudges()` queues nothing. *Save:* `feat(j7): p1 risk score and nudges`
+  2. **P2 · Push and check** (45 min): You run `supabase db push --remote`; check the cron job and one real nudge on a team phone if tomorrow is a collection day. *Check:* Every J7 box below ticked. *Save:* `test(j7): p2 nudge checks`
 - **Done when:**
   - [ ] Smoke test part C: a household with 3 HALO refusals in the last 8 weeks (last one 4 days ago, last two the same reason) scores `0.5×0.75 + 0.3×e^(−4/14) + 0.2 = 0.800` (± 0.001); a household with none scores 0
   - [ ] `enqueue_nudges()` run the evening before a collection day queues one `nudge` for that household naming HALO; running it again queues nothing
   - [ ] Households without consent are never nudged
   - [ ] Cron job `nudges` shows in `cron.job`
 - **Starter prompt:**
-  > Read RULES.md and task card J7 in BUILD_PLAN.md §6, and work through its phases one at a time, stopping at each save point. Then read PRD.md §6.6, then ARCHITECTURE.md §5.8 (`risk_scores` and `enqueue_nudges`) and §12. Create `0008_risk_nudges.sql` and add part C to `supabase/tests/loop_smoke.sql` with the exact score check in BUILD_PLAN.md task J7.
+  > Read RULES.md and task card J7 in BUILD_PLAN.md §6, and work through its phases one at a time, stopping at each save point. Then read PRD.md §6.6, then ARCHITECTURE.md §5.8 (`risk_scores` and `enqueue_nudges`) and §12. Create `0009_risk_nudges.sql` and add part C to `supabase/tests/loop_smoke.sql` with the exact score check in BUILD_PLAN.md task J7.
 
 ---
 
 ### J8 · Purok scoreboard
 - **Owner:** Jace · **1.5 h** · **Due Wed Dec 16** · **Needs:** J7
-- **Files:** `supabase/migrations/0009_scoreboard.sql`, `supabase/tests/loop_smoke.sql` (part D)
+- **Files:** `supabase/migrations/0010_scoreboard.sql`, `supabase/tests/loop_smoke.sql` (part D)
 - **Phases** (save and push at the end of each one, §4.1):
-  1. **P1 · Scoreboard** (1 h): `0009_scoreboard.sql` and part D of the smoke test. *Check:* Dry run: recipients and dedupe as in the J8 boxes. *Save:* `feat(j8): p1 scoreboard`
-  2. **P2 · Push and check** (30 min): You run `supabase db push`; check the cron job. *Check:* Every J8 box below ticked. *Save:* `test(j8): p2 scoreboard checks`
+  1. **P1 · Scoreboard** (1 h): `0010_scoreboard.sql` and part D of the smoke test. *Check:* Dry run: recipients and dedupe as in the J8 boxes. *Save:* `feat(j8): p1 scoreboard`
+  2. **P2 · Push and check** (30 min): You run `supabase db push --remote`; check the cron job. *Check:* Every J8 box below ticked. *Save:* `test(j8): p2 scoreboard checks`
 - **Done when:**
   - [ ] With checks this week in Puroks 1 and 2, `enqueue_scoreboard()` queues one leader SMS (Filipino) and one SMS per opted-in household, with the right rate, signed delta and top purok
   - [ ] Running it twice in the same week queues nothing new
   - [ ] On a day-1-to-7 date with `scoreboard_monthly_all = true`, every consenting household in those puroks gets it
   - [ ] Cron job `scoreboard` shows in `cron.job`
 - **Starter prompt:**
-  > Read RULES.md and task card J8 in BUILD_PLAN.md §6, and work through its phases one at a time, stopping at each save point. Then read PRD.md §6.7, then ARCHITECTURE.md §5.8 (`enqueue_scoreboard`) and §12. Create `0009_scoreboard.sql` and add part D to `supabase/tests/loop_smoke.sql` covering BUILD_PLAN.md task J8.
+  > Read RULES.md and task card J8 in BUILD_PLAN.md §6, and work through its phases one at a time, stopping at each save point. Then read PRD.md §6.7, then ARCHITECTURE.md §5.8 (`enqueue_scoreboard`) and §12. Create `0010_scoreboard.sql` and add part D to `supabase/tests/loop_smoke.sql` covering BUILD_PLAN.md task J8.
 
 ---
 
@@ -565,7 +565,7 @@ Every card's checklist must be ticked before its pull request is merged. Every c
   2. **P2 · Write it down** (15 min): A human edits PRD.md §7.2–§7.3. *Check:* Placeholders unchanged; Jace has seen it. *Save:* `docs(e10): p2 sms wording`
 - **Done when:**
   - [ ] Changes are written into PRD.md §7.2–§7.3 by a human and posted in the GC for Jace
-  - [ ] Jace adds them as a new migration (or in `0004_sms_content.sql` if it isn't pushed yet), and the smoke test confirms every template is still ≤ 160 GSM-7 characters
+  - [ ] Jace adds them as a new migration (or in `0005_sms_content.sql` if it isn't pushed yet), and the smoke test confirms every template is still ≤ 160 GSM-7 characters
 - **No Claude Code needed** (Claude Code may count lengths if asked).
 
 ---
