@@ -465,6 +465,14 @@
     // },
   },
 
+  // Called by pg_cron and the SMS gateway, which have no user JWT. Each function checks its own
+  // secret instead (ARCHITECTURE.md §9): x-cron-secret, or the gateway's X-Signature HMAC.
+  "functions": {
+    "send-sms": { "verify_jwt": false },
+    "sms-webhook": { "verify_jwt": false },
+    "cleanup-photos": { "verify_jwt": false }
+  },
+
   "analytics": {
     "enabled": true,
     "port": 54327,
