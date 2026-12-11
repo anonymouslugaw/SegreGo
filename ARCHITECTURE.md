@@ -712,7 +712,7 @@ Two functions: `apply_dispute_decision` does the work and is callable only by th
 create or replace function apply_dispute_decision(p_dispute_id uuid, p_decision dispute_status,
                                                   p_note text, p_auto boolean, p_actor uuid)
 returns void language plpgsql security definer set search_path = public as $$
-declare d disputes%rowtype; o oops%rowtype;
+declare d disputes%rowtype; o oops%rowtype; v_day date;
 begin
   if p_decision not in ('upheld', 'overturned') then raise exception 'decision must be upheld or overturned'; end if;
   select * into d from disputes where id = p_dispute_id for update;
@@ -725,16 +725,22 @@ begin
          auto_decided = p_auto, note = p_note
    where id = d.id;
 
+  -- The tag's pass can be over by the time the dispute is decided; then name the route's next one.
+  v_day := o.next_pass_date;
+  if v_day < manila_today() then
+    select next_pass_date(c.route_id, manila_today()) into v_day from checks c where c.id = o.check_id;
+  end if;
+
   if p_decision = 'overturned' then
     delete from strikes where oops_id = o.id;
     update oops set status = 'overturned', resolved_at = now() where id = o.id;
     perform enqueue_sms(o.household_id, 'dispute_overturned',
-      jsonb_build_object('day_date', o.next_pass_date), 'dispute_overturned:' || d.id);
+      jsonb_build_object('day_date', v_day), 'dispute_overturned:' || d.id);
   else
     update oops set status = case when o.ayos_at is not null then 'recheck_due' else 'awaiting_reply' end::oops_status
      where id = o.id;
     perform enqueue_sms(o.household_id, 'dispute_upheld',
-      jsonb_build_object('reason_code', o.reason, 'day_date', o.next_pass_date), 'dispute_upheld:' || d.id);
+      jsonb_build_object('reason_code', o.reason, 'day_date', v_day), 'dispute_upheld:' || d.id);
   end if;
 end $$;
 
