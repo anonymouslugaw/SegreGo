@@ -1,0 +1,12 @@
+{
+  "name": "scripts",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "seed": "tsx --env-file=../.env.local seed.ts"
+  },
+  "devDependencies": {
+    "@supabase/supabase-js": "^2.120.0",
+    "tsx": "^4.23.15"
+  }
+}
