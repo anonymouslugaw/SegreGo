@@ -1,0 +1,12 @@
+import { createCrewApi, type CrewApi } from "./crew";
+import { crewMock } from "./crewMock";
+
+// The only door from UI code to the backend (ARCHITECTURE.md §11.3, RULES.md §8.6).
+// Fiona adds adminApi here in F4, picked the same way.
+
+export const isMockMode = import.meta.env.VITE_USE_MOCKS === "true";
+
+export const crewApi: CrewApi = isMockMode ? crewMock : createCrewApi();
+
+export type { CrewApi } from "./crew";
+export { ApiError, isApiError, type ApiErrorKind } from "./errors";
