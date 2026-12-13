@@ -4,6 +4,7 @@ import { Placeholder } from "../shared/Placeholder";
 import AdminLayout from "./AdminLayout";
 import AdminLogin from "./AdminLogin";
 import Disputes from "./Disputes";
+import Households from "./Households";
 import Settings from "./Settings";
 import SmsLog from "./SmsLog";
 
@@ -23,7 +24,6 @@ function Loading() {
 // inside AdminLayout, which only lets a signed-in coordinator through.
 // Placeholders are swapped for real screens in later phases (F4 p4–p6, F5, F6).
 const PLACEHOLDER_PAGES: { path: string; name: string }[] = [
-  { path: "households", name: "Households" },
   { path: "print", name: "Weekly summary" },
 ];
 
@@ -41,6 +41,7 @@ export default function AdminRoutes() {
           }
         />
         <Route path="disputes" element={<Disputes />} />
+        <Route path="households" element={<Households />} />
         <Route path="sms" element={<SmsLog />} />
         <Route path="settings" element={<Settings />} />
         <Route

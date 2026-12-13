@@ -421,6 +421,11 @@ export function createAdminMock(): AdminApi {
       });
     },
 
+    async listPuroks() {
+      await session("listPuroks");
+      return [...MOCK_PUROKS].sort((a, b) => a.sort_order - b.sort_order).map((p) => ({ id: p.id, name: p.name }));
+    },
+
     async listSms(direction, page) {
       const d = await session("listSms");
       return d.sms
