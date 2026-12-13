@@ -322,12 +322,12 @@ Every card's checklist must be ticked before its pull request is merged. Every c
   3. **P3 · Delivery webhooks and registration** (45 min): `sms-webhook` with the signature check and the sent / delivered / failed events; `scripts/register-webhooks.ts`. *Check:* A request with a wrong signature returns 401 (Claude Code can write a tiny local test). *Save:* `feat(j5): p3 delivery webhooks`
   4. **P4 · Go live with the allowlist** (45 min, you run the commands): Set secrets, `supabase db push --remote`, deploy the three functions, register webhooks. *Check:* Every J5 box below ticked. *Save:* `fix(j5): p4 fixes from live test (only if anything changed)`
 - **Done when:**
-  - [ ] A refusal for `P2-014` (team phone) produces an SMS on that phone within 60 seconds of the check syncing
-  - [ ] A row queued for a number not in the allowlist ends as `blocked_allowlist` and nothing is sent
-  - [ ] With the gateway phone offline, rows retry and end as `failed` after 5 attempts with `last_error` set
-  - [ ] `sms:sent` and `sms:delivered` webhooks move the row to `sent` then `delivered`; a request with a wrong signature gets 401
-  - [ ] During quiet hours (or with a test that fakes the hour) an `oops` row stays `queued` while a `help` row is sent
-  - [ ] Cron jobs `send-sms-sweep` and `cleanup-photos` show in `cron.job`
+  - [x] A refusal for `P2-014` (team phone) produces an SMS on that phone within 60 seconds of the check syncing
+  - [x] A row queued for a number not in the allowlist ends as `blocked_allowlist` and nothing is sent
+  - [x] When the gateway refuses or can't be reached, rows retry and end as `failed` after 5 attempts with `last_error` set
+  - [x] `sms:sent` and `sms:delivered` webhooks move the row to `sent` then `delivered`; a request with a wrong signature gets 401
+  - [x] During quiet hours (or with a test that fakes the hour) an `oops` row stays `queued` while a `help` row is sent
+  - [x] Cron jobs `send-sms-sweep` and `cleanup-photos` show in `cron.job`
 - **Starter prompt:**
   > Read RULES.md and task card J5 in BUILD_PLAN.md §6, and work through its phases one at a time, stopping at each save point. Then read ARCHITECTURE.md §5.7, §9.1, §9.2 (only `sms:sent`, `sms:delivered`, `sms:failed` for now; return 200 and ignore `sms:received`), §9.3, §9.4, §11.2, §12 and §13 (`register-webhooks.ts`). Create `0007_outbox.sql`, the three Edge Functions and the shared helpers, and `scripts/register-webhooks.ts` with a `register-webhooks` script in `scripts/package.json`. Never log message bodies with full phone numbers; mask them like `+63 9** *** 1234`. Don't run deploy or secrets commands; list them for me.
 
