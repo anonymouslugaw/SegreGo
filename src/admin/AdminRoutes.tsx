@@ -9,6 +9,7 @@ import SmsLog from "./SmsLog";
 
 // Charts pull in Recharts (large), so chart pages load only when opened
 const Overview = lazy(() => import("./Overview"));
+const SimulationPage = lazy(() => import("./simulation/SimulationPage"));
 
 function Loading() {
   return (
@@ -23,7 +24,6 @@ function Loading() {
 // Placeholders are swapped for real screens in later phases (F4 p4–p6, F5, F6).
 const PLACEHOLDER_PAGES: { path: string; name: string }[] = [
   { path: "households", name: "Households" },
-  { path: "simulation", name: "Simulation" },
   { path: "print", name: "Weekly summary" },
 ];
 
@@ -43,6 +43,14 @@ export default function AdminRoutes() {
         <Route path="disputes" element={<Disputes />} />
         <Route path="sms" element={<SmsLog />} />
         <Route path="settings" element={<Settings />} />
+        <Route
+          path="simulation"
+          element={
+            <Suspense fallback={<Loading />}>
+              <SimulationPage />
+            </Suspense>
+          }
+        />
         {PLACEHOLDER_PAGES.map((page) => (
           <Route
             key={page.path}
