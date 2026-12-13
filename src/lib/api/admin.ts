@@ -29,6 +29,8 @@ import { ApiError, fromAuth, fromPostgrest, fromStorage } from "./errors";
 export interface AdminApi {
   signIn(email: string, password: string): Promise<{ role: "coordinator" | "admin" }>;
   signOut(): Promise<void>;
+  // Who is signed in after a page reload; null when nobody is, or the account isn't a coordinator
+  getMyRole(): Promise<"coordinator" | "admin" | null>;
   getPurokWeekly(weeks: number): Promise<PurokWeeklyRow[]>; // view purok_weekly
   getResolutionWeekly(weeks: number): Promise<ResolutionWeeklyRow[]>; // view resolution_weekly
   getRefusalsByReason(fromDate: string): Promise<{ reason: ReasonCode; count: number }[]>;
@@ -228,7 +230,7 @@ const RawInboundSchema = z.object({
 const StrikePointsSchema = z.object({ household_id: z.uuid(), points: z.int() });
 
 // One decimal like the views; null when there is nothing to divide by (same as the views' nullif)
-function percent(part: number, whole: number): number | null {
+export function percent(part: number, whole: number): number | null {
   return whole === 0 ? null : Math.round((1000 * part) / whole) / 10;
 }
 
@@ -282,6 +284,17 @@ export function createAdminApi(client: () => SupabaseClient = getSupabase): Admi
     async signOut() {
       const { error } = await client().auth.signOut({ scope: "local" });
       if (error) throw fromAuth("signOut", error);
+    },
+
+    async getMyRole() {
+      const db = client();
+      const { data, error } = await db.auth.getSession();
+      if (error) throw fromAuth("getMyRole", error);
+      if (!data.session) return null;
+      const res = await db.from("profiles").select("*").eq("user_id", data.session.user.id).maybeSingle();
+      if (res.error) throw fromPostgrest("getMyRole profile", res.error, res.status);
+      const profile = parseOrThrow("getMyRole profile", ProfileSchema.nullable(), res.data);
+      return profile && (profile.role === "coordinator" || profile.role === "admin") ? profile.role : null;
     },
 
     async getPurokWeekly(weeks) {
