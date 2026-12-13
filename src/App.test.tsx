@@ -40,6 +40,6 @@ describe("App routes", () => {
   it("loads admin routes lazily", async () => {
     await adminMock.signIn("coordinator@example.com", "mock");
     renderAt("/admin/disputes");
-    expect(await screen.findByRole("heading", { name: "Disputes (placeholder)" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Disputes" })).toBeTruthy();
   });
 });
