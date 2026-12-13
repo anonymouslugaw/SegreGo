@@ -166,7 +166,7 @@ export default function AdminLayout() {
 
   return (
     <div className="min-h-screen bg-gray-50 md:flex">
-      <aside className="bg-teal-800 text-white md:flex md:w-60 md:shrink-0 md:flex-col">
+      <aside className="bg-teal-800 text-white md:flex md:w-60 md:shrink-0 md:flex-col print:hidden">
         <p className="px-4 pt-4 pb-2 text-lg font-bold md:pt-6">
           {APP_NAME}
           <span className="block text-sm font-normal text-teal-100">Barangay dashboard</span>

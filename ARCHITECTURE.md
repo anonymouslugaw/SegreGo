@@ -1380,6 +1380,7 @@ export interface AdminApi {
   signIn(email: string, password: string): Promise<{ role: "coordinator" | "admin" }>;
   signOut(): Promise<void>;
   getMyRole(): Promise<"coordinator" | "admin" | null>; // who is signed in after a reload
+  listPuroks(): Promise<{ id: string; name: string }[]>; // purok picker for the household form
   getPurokWeekly(weeks: number): Promise<PurokWeeklyRow[]>;       // view purok_weekly
   getResolutionWeekly(weeks: number): Promise<ResolutionWeeklyRow[]>; // view resolution_weekly
   getRefusalsByReason(fromDate: string): Promise<{ reason: ReasonCode; count: number }[]>;

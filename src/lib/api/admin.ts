@@ -40,6 +40,7 @@ export interface AdminApi {
   getPhotoUrl(path: string): Promise<string>; // signed URL, 60 s
   listHouseholds(query: string, page: number): Promise<HouseholdRow[]>; // joined with risk_scores
   saveHousehold(h: HouseholdInput): Promise<void>;
+  listPuroks(): Promise<PurokOption[]>; // for the household form's purok picker, in sort_order
   listSms(direction: "out" | "in", page: number): Promise<SmsLogRow[]>;
   getSettings(): Promise<BarangaySettings>;
   saveSettings(s: BarangaySettings): Promise<void>;
@@ -132,6 +133,9 @@ export const HouseholdInputSchema = z
     path: ["consent_source"],
   });
 export type HouseholdInput = z.infer<typeof HouseholdInputSchema>;
+
+export const PurokOptionSchema = z.object({ id: z.uuid(), name: z.string() });
+export type PurokOption = z.infer<typeof PurokOptionSchema>;
 
 export const SmsLogRowSchema = z.discriminatedUnion("direction", [
   z.object({
@@ -566,6 +570,14 @@ export function createAdminApi(client: () => SupabaseClient = getSupabase): Admi
         }
         throw fromPostgrest("saveHousehold", res.error, res.status);
       }
+    },
+
+    async listPuroks() {
+      const { db } = await requireSession("listPuroks");
+      // RLS (puroks_coord) only returns the coordinator's own barangay
+      const res = await db.from("puroks").select("id, name").order("sort_order");
+      if (res.error) throw fromPostgrest("listPuroks", res.error, res.status);
+      return parseOrThrow("listPuroks", z.array(PurokOptionSchema), res.data);
     },
 
     async listSms(direction, page) {
