@@ -72,6 +72,39 @@ export function ErrorNote({ error }: { error: unknown }) {
   );
 }
 
+/** A plain table under a "Show numbers" fold, so every chart can be read without the picture. */
+export function NumbersTable({ head, rows }: { head: string[]; rows: (string | number)[][] }) {
+  return (
+    <details className="mt-3">
+      <summary className="cursor-pointer rounded text-sm font-medium text-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700">
+        Show numbers
+      </summary>
+      <table className="mt-2 w-full text-left text-sm text-gray-900">
+        <thead>
+          <tr className="border-b border-gray-300">
+            {head.map((h) => (
+              <th key={h} scope="col" className="py-1 pr-4 font-semibold">
+                {h}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={i} className="border-b border-gray-200">
+              {r.map((c, j) => (
+                <td key={j} className="py-1 pr-4">
+                  {c}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </details>
+  );
+}
+
 type Check = { state: "checking" } | { state: "in" } | { state: "out" } | { state: "error"; error: unknown };
 
 export default function AdminLayout() {
