@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { manilaToday } from "../dates";
 import {
@@ -94,7 +94,11 @@ describe("adminMock shapes", () => {
 
     const photoPath = [...pending, ...decided].find((d) => d.photo_path)?.photo_path;
     if (!photoPath) throw new Error("no dispute with a photo");
-    expect(await api.getPhotoUrl(photoPath)).toMatch(/^data:image\/svg\+xml/);
+    // jsdom can't make blob: links, so stand in for the browser's maker and check what it was given
+    const createObjectURL = vi.fn<(blob: Blob) => string>(() => "blob:mock-photo");
+    URL.createObjectURL = createObjectURL;
+    expect(await api.getPhotoUrl(photoPath)).toBe("blob:mock-photo");
+    expect(createObjectURL.mock.calls[0]?.[0].type).toBe("image/svg+xml");
   });
 
   it("lists and saves households with masked numbers only", async () => {

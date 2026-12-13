@@ -361,7 +361,8 @@ export function createAdminMock(): AdminApi {
       const svg =
         "<svg xmlns='http://www.w3.org/2000/svg' width='320' height='240'><rect width='100%' height='100%' fill='#ddd'/>" +
         `<text x='50%' y='50%' text-anchor='middle' font-family='sans-serif' font-size='16'>MOCK PHOTO ${path.slice(-12)}</text></svg>`;
-      return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+      // A blob: link, because browsers refuse to open data: links in a new tab
+      return URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
     },
 
     async listHouseholds(query, page) {
