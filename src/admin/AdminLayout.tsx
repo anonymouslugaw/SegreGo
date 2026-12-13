@@ -6,13 +6,29 @@ import {
   LayoutDashboard,
   LogOut,
   MessageSquare,
+  Palette,
   Printer,
+  Recycle,
   Scale,
+  Scissors,
   Settings,
+  Shuffle,
+  TriangleAlert,
   type LucideIcon,
 } from "lucide-react";
 import { APP_NAME } from "../config";
 import { adminApi, isApiError } from "../lib/api";
+import type { ReasonCode } from "../lib/types";
+
+// PRD §7.2, shared by the admin pages: every reason has icon + color + word.
+// `bar` is the chip color as a Tailwind class (the -700 steps match the PRD hex values).
+export const REASONS: Record<ReasonCode, { label: string; icon: LucideIcon; bar: string }> = {
+  HALO: { label: "Wet and dry mixed", icon: Shuffle, bar: "bg-amber-700" },
+  KULAY: { label: "Wrong bag color for the content", icon: Palette, bar: "bg-violet-700" },
+  BENTA: { label: "Sellable bottles or cans thrown in", icon: Recycle, bar: "bg-emerald-700" },
+  PANGANIB: { label: "Batteries, bulbs, spray cans", icon: TriangleAlert, bar: "bg-red-700" },
+  MATULIS: { label: "Unwrapped glass or sharp objects", icon: Scissors, bar: "bg-slate-700" },
+};
 
 // Dashboard frame (ARCHITECTURE.md §10): teal sidebar on wide screens, a top menu on small ones.
 // It is also the guard: only a signed-in coordinator or admin sees the pages inside it.

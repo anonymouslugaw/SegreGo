@@ -1,20 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
-import {
-  ArrowDown,
-  ArrowUp,
-  Palette,
-  Recycle,
-  Scissors,
-  Shuffle,
-  TriangleAlert,
-  type LucideIcon,
-} from "lucide-react";
+import { ArrowDown, ArrowUp, TriangleAlert } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { formatManila, manilaToday } from "../lib/dates";
 import { adminApi, isMockMode } from "../lib/api";
 import { addDays, weekStartOf, type OverviewKpis } from "../lib/api/admin";
 import type { PurokWeeklyRow, ReasonCode, ResolutionWeeklyRow } from "../lib/types";
-import { ErrorNote } from "./AdminLayout";
+import { ErrorNote, REASONS } from "./AdminLayout";
 
 // Overview (ARCHITECTURE.md §10, PRD FR-D2): KPI cards, refusals by reason, and two charts.
 // Recharts is only imported by admin pages, so it stays out of the crew app's bundle.
@@ -23,15 +14,6 @@ const WEEKS = 4;
 const TEAL = "#0f766e"; // teal-700, the app's accent
 const GRID = "#d1d5db"; // gray-300: quiet grid lines
 const AXIS_TEXT = "#4b5563"; // gray-600: secondary text
-
-// PRD §7.2: every reason has icon + color + word. Colors are the chip colors (Tailwind -700 steps).
-const REASONS: Record<ReasonCode, { label: string; icon: LucideIcon; bar: string }> = {
-  HALO: { label: "Wet and dry mixed", icon: Shuffle, bar: "bg-amber-700" },
-  KULAY: { label: "Wrong bag color for the content", icon: Palette, bar: "bg-violet-700" },
-  BENTA: { label: "Sellable bottles or cans thrown in", icon: Recycle, bar: "bg-emerald-700" },
-  PANGANIB: { label: "Batteries, bulbs, spray cans", icon: TriangleAlert, bar: "bg-red-700" },
-  MATULIS: { label: "Unwrapped glass or sharp objects", icon: Scissors, bar: "bg-slate-700" },
-};
 
 interface OverviewData {
   kpis: OverviewKpis;

@@ -3,6 +3,8 @@ import { Route, Routes } from "react-router-dom";
 import { Placeholder } from "../shared/Placeholder";
 import AdminLayout from "./AdminLayout";
 import AdminLogin from "./AdminLogin";
+import Settings from "./Settings";
+import SmsLog from "./SmsLog";
 
 // Charts pull in Recharts (large), so chart pages load only when opened
 const Overview = lazy(() => import("./Overview"));
@@ -21,8 +23,6 @@ function Loading() {
 const PLACEHOLDER_PAGES: { path: string; name: string }[] = [
   { path: "disputes", name: "Disputes" },
   { path: "households", name: "Households" },
-  { path: "sms", name: "SMS log" },
-  { path: "settings", name: "Settings" },
   { path: "simulation", name: "Simulation" },
   { path: "print", name: "Weekly summary" },
 ];
@@ -40,6 +40,8 @@ export default function AdminRoutes() {
             </Suspense>
           }
         />
+        <Route path="sms" element={<SmsLog />} />
+        <Route path="settings" element={<Settings />} />
         {PLACEHOLDER_PAGES.map((page) => (
           <Route
             key={page.path}
