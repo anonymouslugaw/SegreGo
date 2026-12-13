@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -22,6 +22,7 @@ const GRAY = "#4b5563"; // gray-600: Group B
 const GRID = "#d1d5db"; // gray-300
 const AXIS_TEXT = "#4b5563"; // gray-600
 const CHART_LABEL = "SIMULATED — assumptions shown at left"; // wording fixed by ARCHITECTURE.md §10.1
+const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2";
 
 type Metric = "refusalRatePct" | "resolutionRatePct" | "sms" | "smsCostPhp";
 
@@ -30,13 +31,14 @@ const share = (fraction: number) => `${Math.round(fraction * 1000) / 10}%`;
 const php = (n: number | null) => (n === null ? "—" : `₱${n.toFixed(2)}`);
 const count = (n: number | null) => (n === null ? "—" : n.toLocaleString("en-PH"));
 
+const purokRange = (from: number, to: number) => (from === to ? `Purok ${from}` : `Puroks ${from}–${to}`);
+
 /** "Puroks 1–3" style names for the two groups; Group A is the first half (as in simulate.ts). */
 function groupNames(inputs: SimInputs): { A: string; B: string } {
   const lastA = Math.ceil(inputs.puroks / 2);
-  const range = (from: number, to: number) => (from === to ? `Purok ${from}` : `Puroks ${from}–${to}`);
   return {
-    A: `Group A · ${range(1, lastA)}, SMS from week 1`,
-    B: `Group B · ${range(lastA + 1, inputs.puroks)}, SMS from week ${inputs.groupBSmsFromWeek}`,
+    A: `Group A · ${purokRange(1, lastA)}, SMS from week 1`,
+    B: `Group B · ${purokRange(lastA + 1, inputs.puroks)}, SMS from week ${inputs.groupBSmsFromWeek}`,
   };
 }
 
@@ -46,34 +48,115 @@ function SquareDot({ cx, cy }: { cx?: number; cy?: number }) {
   return <rect x={cx - 4} y={cy - 4} width={8} height={8} fill={GRAY} stroke="#ffffff" strokeWidth={1.5} />;
 }
 
-function Assumptions({ inputs }: { inputs: SimInputs }) {
-  const names = groupNames(inputs);
-  const items: [string, string][] = [
-    ["Households", `${count(inputs.households)}, split evenly over the puroks`],
-    ["Puroks", `${inputs.puroks}`],
-    ["Group A", names.A.replace("Group A · ", "")],
-    ["Group B", names.B.replace("Group B · ", "") + "; log-only before that"],
-    ["Weeks", `${inputs.weeks}`],
-    ["Collection days per week", `${inputs.visitsPerWeek}`],
-    ["First-pass refusal rate without SMS", share(inputs.baselineRefusal)],
-    ["Refusal texts that get a reply", share(inputs.replyRate)],
-    ["Replies that are AYOS (the rest MALI)", share(inputs.ayosShare)],
-    ["AYOS households that pass the re-check", share(inputs.recheckPass)],
-    ["Drop in refusals with SMS", `${share(inputs.effect)}: none in a purok's 1st SMS week, full by its 4th`],
-    ["Cost per SMS", `${php(inputs.smsCostPhp)} (reference price)`],
-    ["Random seed", `${inputs.seed} (same inputs always give the same charts)`],
+type SliderKey = Exclude<keyof SimInputs, "seed">;
+
+interface SliderSpec {
+  key: SliderKey;
+  label: string;
+  min: number;
+  max: number;
+  step: number;
+  scale: number; // slider works in whole numbers: percents and centavos are stored as fractions and pesos
+  show: (value: number) => string;
+}
+
+/** One slider per input (F6 p3). Ranges agreed Dec 13; only the effect range comes from ARCHITECTURE.md §10.1. */
+function sliderSpecs(inputs: SimInputs): SliderSpec[] {
+  const lastA = Math.ceil(inputs.puroks / 2);
+  return [
+    { key: "households", label: "Households", min: 300, max: 3000, step: 100, scale: 1, show: (v) => `${count(v)}, split evenly over the puroks` },
+    { key: "puroks", label: "Puroks", min: 2, max: 10, step: 1, scale: 1, show: (v) => `${v}: Group A = ${purokRange(1, lastA)}, Group B = ${purokRange(lastA + 1, v)}` },
+    { key: "weeks", label: "Weeks", min: 4, max: 16, step: 1, scale: 1, show: (v) => `${v}` },
+    { key: "visitsPerWeek", label: "Collection days per week", min: 1, max: 3, step: 1, scale: 1, show: (v) => `${v}` },
+    { key: "groupBSmsFromWeek", label: "Group B gets SMS from week", min: 2, max: inputs.weeks, step: 1, scale: 1, show: (v) => `Week ${v}; log-only before that` },
+    { key: "baselineRefusal", label: "First-pass refusal rate without SMS", min: 5, max: 30, step: 1, scale: 100, show: share },
+    { key: "replyRate", label: "Refusal texts that get a reply", min: 0, max: 100, step: 5, scale: 100, show: share },
+    { key: "ayosShare", label: "Replies that are AYOS (the rest MALI)", min: 0, max: 100, step: 5, scale: 100, show: share },
+    { key: "recheckPass", label: "AYOS households that pass the re-check", min: 0, max: 100, step: 5, scale: 100, show: share },
+    { key: "effect", label: "Drop in refusals with SMS", min: 0, max: 40, step: 1, scale: 100, show: (v) => `${share(v)}: none in a purok's 1st SMS week, full by its 4th` },
+    { key: "smsCostPhp", label: "Cost per SMS", min: 10, max: 200, step: 1, scale: 100, show: (v) => `${php(v)} (reference price)` },
   ];
+}
+
+function Assumptions({ inputs, onChange }: { inputs: SimInputs; onChange: (next: SimInputs) => void }) {
+  const [seedText, setSeedText] = useState(String(inputs.seed));
+  const seedOk = /^\d+$/.test(seedText) && Number(seedText) >= 1 && Number(seedText) <= 9999;
+
+  function set(key: SliderKey, value: number) {
+    const next = { ...inputs, [key]: value };
+    // Group B can't start after the last week
+    if (key === "weeks") next.groupBSmsFromWeek = Math.min(next.groupBSmsFromWeek, value);
+    onChange(next);
+  }
+
   return (
     <aside className="rounded-lg border border-gray-300 bg-gray-50 p-4">
-      <h2 className="text-lg font-semibold text-gray-900">Assumptions</h2>
-      <dl className="mt-3 space-y-2 text-sm">
-        {items.map(([term, value]) => (
-          <div key={term}>
-            <dt className="text-gray-700">{term}</dt>
-            <dd className="font-medium text-gray-900">{value}</dd>
-          </div>
-        ))}
-      </dl>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg font-semibold text-gray-900">Assumptions</h2>
+        <button
+          type="button"
+          onClick={() => {
+            setSeedText(String(DEFAULT_INPUTS.seed));
+            onChange(DEFAULT_INPUTS);
+          }}
+          className={`rounded-md border border-teal-700 px-3 py-1.5 text-sm font-medium text-teal-800 hover:bg-teal-50 ${FOCUS}`}
+        >
+          Reset to defaults
+        </button>
+      </div>
+      <div className="mt-3 space-y-4 text-sm">
+        {sliderSpecs(inputs).map((s) => {
+          const id = `sim-${s.key}`;
+          const value = inputs[s.key];
+          return (
+            <div key={s.key}>
+              <label htmlFor={id} className="block text-gray-700">
+                {s.label}
+              </label>
+              <output htmlFor={id} className="block font-medium text-gray-900">
+                {s.show(value)}
+              </output>
+              <input
+                id={id}
+                type="range"
+                min={s.min}
+                max={s.max}
+                step={s.step}
+                value={Math.round(value * s.scale)}
+                aria-valuetext={s.show(value)}
+                onChange={(e) => set(s.key, Number(e.target.value) / s.scale)}
+                className={`mt-1 w-full accent-teal-700 ${FOCUS}`}
+              />
+            </div>
+          );
+        })}
+        <div>
+          <label htmlFor="sim-seed" className="block text-gray-700">
+            Random seed (same inputs always give the same charts)
+          </label>
+          <input
+            id="sim-seed"
+            type="number"
+            min={1}
+            max={9999}
+            step={1}
+            value={seedText}
+            aria-invalid={!seedOk}
+            aria-describedby={seedOk ? undefined : "sim-seed-error"}
+            onChange={(e) => {
+              setSeedText(e.target.value);
+              const n = Number(e.target.value);
+              if (/^\d+$/.test(e.target.value) && n >= 1 && n <= 9999) onChange({ ...inputs, seed: n });
+            }}
+            className={`mt-1 w-28 rounded-md border border-gray-500 px-2 py-1 text-gray-900 ${FOCUS}`}
+          />
+          {!seedOk && (
+            <p id="sim-seed-error" className="mt-1 text-red-700">
+              Use a whole number from 1 to 9,999. The charts still use seed {inputs.seed}.
+            </p>
+          )}
+        </div>
+      </div>
       <h3 className="mt-4 font-semibold text-gray-900">How the model works</h3>
       <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-gray-900">
         <li>20% of households make most mistakes (×2.5); the rest ×0.625, so the average is 1.0.</li>
@@ -197,7 +280,7 @@ function SimChart({ title, kind, metric, format, yMax, rows, inputs }: ChartProp
 }
 
 export default function SimulationPage() {
-  const inputs = DEFAULT_INPUTS;
+  const [inputs, setInputs] = useState<SimInputs>(DEFAULT_INPUTS);
   const rows = useMemo(() => simulate(inputs), [inputs]);
   // Same 0–max scale idea as Overview: round the top up to the next 5 points
   const refusalTop = Math.ceil(Math.max(5, ...rows.map((r) => r.refusalRatePct ?? 0)) / 5) * 5;
@@ -215,7 +298,7 @@ export default function SimulationPage() {
       </header>
 
       <div className="grid gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
-        <Assumptions inputs={inputs} />
+        <Assumptions inputs={inputs} onChange={setInputs} />
         <div className="space-y-4">
           <Legend inputs={inputs} />
           <div className="grid gap-6 xl:grid-cols-2">
