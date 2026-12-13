@@ -108,7 +108,13 @@ function PhotoButton({ path }: { path: string }) {
 }
 
 /** Uphold / Overturn buttons; a click opens a confirm step with an optional note before anything is saved. */
-function DecideControls({ d, onDecided }: { d: DisputeRow; onDecided: (decision: Decision) => void }) {
+function DecideControls({
+  d,
+  onDecided,
+}: {
+  d: DisputeRow;
+  onDecided: (decision: Decision, decidedRows: DisputeRow[]) => void;
+}) {
   const [choice, setChoice] = useState<Decision | null>(null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -119,7 +125,10 @@ function DecideControls({ d, onDecided }: { d: DisputeRow; onDecided: (decision:
     setBusy(true);
     try {
       await adminApi.decideDispute(d.id, decision, note);
-      onDecided(decision);
+      // The server quietly ignores a dispute that was already decided (for example by the
+      // hourly auto job while this page sat open), so read back what really happened.
+      // If this read fails, Try again is safe: deciding twice changes nothing.
+      onDecided(decision, await adminApi.listDisputes("decided"));
     } catch (e) {
       setError(e);
       setBusy(false);
@@ -194,7 +203,15 @@ function DecideControls({ d, onDecided }: { d: DisputeRow; onDecided: (decision:
   );
 }
 
-function PendingCard({ d, now, onDecided }: { d: DisputeRow; now: number; onDecided: (decision: Decision) => void }) {
+function PendingCard({
+  d,
+  now,
+  onDecided,
+}: {
+  d: DisputeRow;
+  now: number;
+  onDecided: (decision: Decision, decidedRows: DisputeRow[]) => void;
+}) {
   const left = new Date(d.due_at).getTime() - now;
   const overdue = left < 0;
   return (
@@ -299,9 +316,15 @@ export default function Disputes() {
   const now = useNow(60_000);
   const rows = lists[tab];
 
-  // The card leaves Pending at once; Decided reloads next time it opens so it shows the new row
-  function decided(d: DisputeRow, decision: Decision) {
-    setLists((l) => ({ pending: l.pending?.filter((x) => x.id !== d.id) ?? null, decided: null }));
+  // The card leaves Pending at once; the fresh Decided list is kept for the Decided tab
+  function decided(d: DisputeRow, decision: Decision, decidedRows: DisputeRow[]) {
+    setLists((l) => ({ pending: l.pending?.filter((x) => x.id !== d.id) ?? null, decided: decidedRows }));
+    const row = decidedRows.find((x) => x.id === d.id);
+    // Someone else (or the auto job) got there first, or this coordinator chose differently in another tab
+    if (row && row.status !== "pending" && (row.decided_by !== "You" || row.status !== decision)) {
+      setSaved(`${d.household_label} was already decided (${row.decided_by ?? "Unknown"} · ${DECISION[row.status].word}).`);
+      return;
+    }
     setSaved(`${d.household_label} ${decision}. If the household gets texts, the SMS is in the SMS log.`);
   }
 
@@ -369,7 +392,7 @@ export default function Disputes() {
           (tab === "pending" ? (
             <ul className="space-y-3">
               {rows.map((d) => (
-                <PendingCard key={d.id} d={d} now={now} onDecided={(decision) => decided(d, decision)} />
+                <PendingCard key={d.id} d={d} now={now} onDecided={(decision, decidedRows) => decided(d, decision, decidedRows)} />
               ))}
             </ul>
           ) : (
