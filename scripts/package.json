@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "seed": "tsx --env-file=../.env.local seed.ts"
+    "seed": "tsx --env-file=../.env.local seed.ts",
+    "register-webhooks": "tsx --env-file=../.env.local register-webhooks.ts"
   },
   "devDependencies": {
     "@supabase/supabase-js": "^2.120.0",
