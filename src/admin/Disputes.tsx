@@ -145,11 +145,11 @@ function DecideControls({
               key={decision}
               type="button"
               onClick={() => setChoice(decision)}
+              aria-label={`${ACTION[decision].button} ${d.household_label}`}
               className={`inline-flex items-center gap-1 rounded-md border border-teal-700 px-4 py-2 font-medium text-teal-800 hover:bg-teal-50 ${FOCUS}`}
             >
               <Icon aria-hidden="true" className="size-4 shrink-0" />
               {ACTION[decision].button}
-              <span className="sr-only"> {d.household_label}</span>
             </button>
           );
         })}
