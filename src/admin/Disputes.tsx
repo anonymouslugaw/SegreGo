@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Clock, ExternalLink, Gavel, TriangleAlert, Undo2, type LucideIcon } from "lucide-react";
+import { CircleCheck, Clock, ExternalLink, Gavel, TriangleAlert, Undo2, type LucideIcon } from "lucide-react";
 import { formatManila } from "../lib/dates";
 import { adminApi } from "../lib/api";
 import type { DisputeRow } from "../lib/api/admin";
@@ -10,6 +10,7 @@ import { ErrorNote, REASONS } from "./AdminLayout";
 // Pending ones come oldest due first, each with a live countdown to its deadline.
 
 type Tab = "pending" | "decided";
+type Decision = "upheld" | "overturned";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2";
 
@@ -17,6 +18,18 @@ const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:rin
 const DECISION: Record<Exclude<DisputeStatus, "pending">, { word: string; icon: LucideIcon }> = {
   upheld: { word: "Upheld", icon: Gavel },
   overturned: { word: "Overturned", icon: Undo2 },
+};
+
+// What each button does, and what the household will get (PRD §7.3 dispute_upheld / dispute_overturned)
+const ACTION: Record<Decision, { button: string; confirm: string }> = {
+  upheld: {
+    button: "Uphold",
+    confirm: "Uphold this refusal? The household gets an SMS that the refusal stands and to fix it before the next pick-up.",
+  },
+  overturned: {
+    button: "Overturn",
+    confirm: "Overturn this refusal? The household gets an apology SMS and its strike points are removed.",
+  },
 };
 
 /** The current time, refreshed every `everyMs` so countdowns move on their own. */
@@ -94,7 +107,94 @@ function PhotoButton({ path }: { path: string }) {
   );
 }
 
-function PendingCard({ d, now }: { d: DisputeRow; now: number }) {
+/** Uphold / Overturn buttons; a click opens a confirm step with an optional note before anything is saved. */
+function DecideControls({ d, onDecided }: { d: DisputeRow; onDecided: (decision: Decision) => void }) {
+  const [choice, setChoice] = useState<Decision | null>(null);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+
+  async function confirm(decision: Decision) {
+    setError(null);
+    setBusy(true);
+    try {
+      await adminApi.decideDispute(d.id, decision, note);
+      onDecided(decision);
+    } catch (e) {
+      setError(e);
+      setBusy(false);
+    }
+  }
+
+  if (choice === null) {
+    return (
+      <div className="flex flex-wrap gap-2">
+        {(["upheld", "overturned"] as const).map((decision) => {
+          const Icon = DECISION[decision].icon;
+          return (
+            <button
+              key={decision}
+              type="button"
+              onClick={() => setChoice(decision)}
+              className={`inline-flex items-center gap-1 rounded-md border border-teal-700 px-4 py-2 font-medium text-teal-800 hover:bg-teal-50 ${FOCUS}`}
+            >
+              <Icon aria-hidden="true" className="size-4 shrink-0" />
+              {ACTION[decision].button}
+              <span className="sr-only"> {d.household_label}</span>
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+
+  const noteId = `note-${d.id}`;
+  return (
+    <div role="group" aria-label={`${ACTION[choice].button} ${d.household_label}`} className="rounded-md bg-gray-50 p-3">
+      <p className="font-medium text-gray-900">{ACTION[choice].confirm}</p>
+      <label htmlFor={noteId} className="mt-3 block text-sm font-medium text-gray-900">
+        Note (optional)
+      </label>
+      <textarea
+        id={noteId}
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        disabled={busy}
+        rows={2}
+        autoFocus
+        className={`mt-1 w-full rounded-md border border-gray-500 px-3 py-2 text-gray-900 ${FOCUS}`}
+      />
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => confirm(choice)}
+          disabled={busy}
+          className={`rounded-md bg-teal-700 px-4 py-2 font-medium text-white hover:bg-teal-800 disabled:opacity-60 ${FOCUS}`}
+        >
+          {busy ? "Saving…" : "Confirm"}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setChoice(null);
+            setError(null);
+          }}
+          disabled={busy}
+          className={`rounded-md border border-gray-500 px-4 py-2 font-medium text-gray-900 hover:bg-gray-100 disabled:opacity-60 ${FOCUS}`}
+        >
+          Cancel
+        </button>
+      </div>
+      {error !== null && (
+        <div className="mt-3">
+          <ErrorNote error={error} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PendingCard({ d, now, onDecided }: { d: DisputeRow; now: number; onDecided: (decision: Decision) => void }) {
   const left = new Date(d.due_at).getTime() - now;
   const overdue = left < 0;
   return (
@@ -128,6 +228,9 @@ function PendingCard({ d, now }: { d: DisputeRow; now: number }) {
       </dl>
       <div className="mt-3">
         {d.photo_path ? <PhotoButton path={d.photo_path} /> : <p className="text-sm text-gray-700">No photo</p>}
+      </div>
+      <div className="mt-4 border-t border-gray-200 pt-3">
+        <DecideControls d={d} onDecided={onDecided} />
       </div>
     </li>
   );
@@ -192,8 +295,15 @@ export default function Disputes() {
   const [lists, setLists] = useState<Record<Tab, DisputeRow[] | null>>({ pending: null, decided: null });
   const [error, setError] = useState<unknown>(null);
   const [attempt, setAttempt] = useState(0);
+  const [saved, setSaved] = useState<string | null>(null);
   const now = useNow(60_000);
   const rows = lists[tab];
+
+  // The card leaves Pending at once; Decided reloads next time it opens so it shows the new row
+  function decided(d: DisputeRow, decision: Decision) {
+    setLists((l) => ({ pending: l.pending?.filter((x) => x.id !== d.id) ?? null, decided: null }));
+    setSaved(`${d.household_label} ${decision}. If the household gets texts, the SMS is in the SMS log.`);
+  }
 
   // Loads a tab the first time it is opened
   useEffect(() => {
@@ -231,6 +341,7 @@ export default function Disputes() {
             aria-controls="disputes-panel"
             onClick={() => {
               setError(null);
+              setSaved(null);
               setTab(t.id);
             }}
             className={`-mb-px rounded-t-md border-b-2 px-4 py-2 font-medium ${FOCUS} ${
@@ -243,6 +354,14 @@ export default function Disputes() {
       </div>
 
       <section id="disputes-panel" role="tabpanel" aria-labelledby={`tab-${tab}`} className="overflow-x-auto">
+        <div role="status">
+          {saved !== null && (
+            <p className="mb-3 flex items-center gap-2 font-medium text-teal-800">
+              <CircleCheck aria-hidden="true" className="size-5 shrink-0" />
+              {saved}
+            </p>
+          )}
+        </div>
         {rows && rows.length === 0 && (
           <p className="text-gray-700">{tab === "pending" ? "No open disputes." : "No decided disputes yet."}</p>
         )}
@@ -250,7 +369,7 @@ export default function Disputes() {
           (tab === "pending" ? (
             <ul className="space-y-3">
               {rows.map((d) => (
-                <PendingCard key={d.id} d={d} now={now} />
+                <PendingCard key={d.id} d={d} now={now} onDecided={(decision) => decided(d, decision)} />
               ))}
             </ul>
           ) : (
