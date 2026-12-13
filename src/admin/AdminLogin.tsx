@@ -12,7 +12,7 @@ import { ErrorNote } from "./AdminLayout";
 const FromSchema = z.object({ from: z.string().startsWith("/admin") });
 
 const INPUT =
-  "mt-1 w-full rounded-md border border-gray-400 px-3 py-2 text-base text-gray-900 " +
+  "mt-1 w-full rounded-md border border-gray-500 px-3 py-2 text-base text-gray-900 " +
   "focus-visible:border-teal-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700";
 
 export default function AdminLogin() {
