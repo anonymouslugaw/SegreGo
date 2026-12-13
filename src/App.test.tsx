@@ -1,7 +1,14 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import App from "./App";
+import { adminMock } from "./lib/api/adminMock";
+
+// Admin pages need a signed-in coordinator; use the mock whatever VITE_USE_MOCKS says
+vi.mock("./lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./lib/api")>()),
+  adminApi: (await import("./lib/api/adminMock")).adminMock,
+}));
 
 function renderAt(path: string) {
   return render(
@@ -31,6 +38,7 @@ describe("App routes", () => {
   });
 
   it("loads admin routes lazily", async () => {
+    await adminMock.signIn("coordinator@example.com", "mock");
     renderAt("/admin/disputes");
     expect(await screen.findByRole("heading", { name: "Disputes (placeholder)" })).toBeTruthy();
   });
