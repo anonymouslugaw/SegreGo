@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { LoaderCircle, LogOut } from "lucide-react";
 import { APP_NAME } from "../config";
@@ -160,15 +160,27 @@ function RouteBody({
     return <p className="p-8 text-center text-xl font-semibold">{t("today.noRoute")}</p>;
   }
 
+  return <StopList stops={stops} />;
+}
+
+// Cheap phones slow down with hundreds of cards, so each part renders this many at a time
+const PAGE_SIZE = 50;
+
+export function StopList({ stops }: { stops: RouteStop[] }) {
+  const [openLimit, setOpenLimit] = useState(PAGE_SIZE);
+  const [doneLimit, setDoneLimit] = useState(PAGE_SIZE);
+  // Route order is kept in both parts, so the first open stop is always the next one to visit
+  const open = stops.filter((s) => s.localResult === null);
+  const done = stops.filter((s) => s.localResult !== null);
+  const openPerPurok = new Map<string, number>();
+  for (const stop of open) openPerPurok.set(stop.purokName, (openPerPurok.get(stop.purokName) ?? 0) + 1);
+
   return (
     <div>
-      {groupByPurok(stops).map((group) => (
+      {groupByPurok(open.slice(0, openLimit)).map((group) => (
         <section key={group.purokName} aria-labelledby={`purok-${group.purokName}`}>
-          <h2
-            id={`purok-${group.purokName}`}
-            className="sticky top-[5.5rem] bg-gray-100 px-4 py-2 text-xl font-bold"
-          >
-            {t("today.purok", { name: group.purokName })} · {group.stops.length}
+          <h2 id={`purok-${group.purokName}`} className={HEADING}>
+            {t("today.purok", { name: group.purokName })} · {openPerPurok.get(group.purokName)}
           </h2>
           <ul>
             {group.stops.map((stop) => (
@@ -177,6 +189,37 @@ function RouteBody({
           </ul>
         </section>
       ))}
+      {open.length > openLimit && <ShowMore onClick={() => setOpenLimit((n) => n + PAGE_SIZE)} />}
+
+      {done.length > 0 && (
+        <section aria-labelledby="stops-done">
+          <h2 id="stops-done" className={HEADING}>
+            {t("today.done")} · {done.length}
+          </h2>
+          <ul>
+            {done.slice(0, doneLimit).map((stop) => (
+              <StopCard key={stop.householdId} stop={stop} onRefuse={openReasonSheet} />
+            ))}
+          </ul>
+          {done.length > doneLimit && <ShowMore onClick={() => setDoneLimit((n) => n + PAGE_SIZE)} />}
+        </section>
+      )}
+    </div>
+  );
+}
+
+const HEADING = "sticky top-[5.5rem] bg-gray-100 px-4 py-2 text-xl font-bold";
+
+function ShowMore({ onClick }: { onClick: () => void }) {
+  return (
+    <div className="p-4">
+      <button
+        type="button"
+        onClick={onClick}
+        className="min-h-14 w-full rounded-xl border-2 border-teal-800 text-xl font-bold text-teal-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-teal-700"
+      >
+        {t("today.showMore")}
+      </button>
     </div>
   );
 }

@@ -22,6 +22,8 @@ export const strings = {
   "today.undo": "I-undo",
   "today.showMore": "Ipakita pa",
   "today.collectionDays": "Kolekta tuwing: {days}",
+  // Not in PRD §9 yet: heading over recorded stops on the Today list (team decision, E3 P2)
+  "today.done": "Tapos na",
   // ARCHITECTURE.md §4 (puroks.name is "shown as Purok {name}")
   "today.purok": "Purok {name}",
   "reason.title": "Bakit hindi nakolekta?",
