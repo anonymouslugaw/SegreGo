@@ -16,6 +16,7 @@ import {
   readForceRoute,
   readRouteDate,
   refreshRouteIfNeeded,
+  startSyncLoop,
   subscribeRouteDownload,
   toggleForceRoute,
 } from "./sync";
@@ -54,6 +55,9 @@ export default function CrewToday() {
   const download = useSyncExternalStore(subscribeRouteDownload, getRouteDownload);
   const pressTimer = useRef<number | null>(null);
   const today = manilaToday();
+
+  // Sync triggers live while the Today screen is open (ARCHITECTURE.md §8.3)
+  useEffect(() => startSyncLoop(), []);
 
   useEffect(() => {
     void refreshRouteIfNeeded();

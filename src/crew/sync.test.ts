@@ -3,7 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { db, type RouteStop } from "./db";
 import { crewMock } from "../lib/api/crewMock";
 import { manilaToday } from "../lib/dates";
-import { logCheck, sync, undoCheck } from "./sync";
+import {
+  backoffDelay,
+  getSyncStatus,
+  logCheck,
+  requestSync,
+  resetSyncState,
+  resumeSyncAfterLogin,
+  sync,
+  syncNow,
+  undoCheck,
+} from "./sync";
 
 // Sync talks to the in-memory mock, never to a real backend (ARCHITECTURE.md §15)
 vi.mock("../lib/api", async (importOriginal) => ({
@@ -38,7 +48,11 @@ beforeEach(async () => {
   await db.route.put(STOP);
 });
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  resetSyncState();
+});
 
 describe("logCheck", () => {
   it("writes a pending outbox row, the stop's result and a queued log entry", async () => {
@@ -213,5 +227,81 @@ describe("sync", () => {
     await run;
     expect(crewMock.storedChecks()).toHaveLength(1);
     expect(await db.outbox.get(check.id)).toMatchObject({ status: "synced" });
+  });
+});
+
+describe("when to sync", () => {
+  async function signInMock(): Promise<RouteStop> {
+    crewMock.reset();
+    const { crewId, crewCode } = await crewMock.signIn("TRUCK1", "000000");
+    await db.meta.bulkPut([
+      { key: "crewId", value: crewId },
+      { key: "crewCode", value: crewCode },
+      { key: "deviceId", value: "device-1" },
+    ]);
+    const [row] = await crewMock.getCrewRoute(manilaToday(), true);
+    if (!row) throw new Error("mock route is empty");
+    return { ...STOP, householdId: row.household_id, routeId: row.route_id };
+  }
+
+  function goOnline() {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  }
+
+  it("backs off 5, 10, 20, 40 s, then 60 s", () => {
+    expect([1, 2, 3, 4, 5, 9].map(backoffDelay)).toEqual([5_000, 10_000, 20_000, 40_000, 60_000, 60_000]);
+  });
+
+  it("recovers by itself after failNext(3)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true });
+    const stop = await signInMock();
+    const check = await logCheck(stop, "collected");
+    crewMock.failNext(3);
+    goOnline();
+
+    requestSync();
+    await vi.waitFor(() => expect(getSyncStatus().failures).toBe(1));
+    // Inside the backoff, automatic triggers wait
+    requestSync();
+    expect(getSyncStatus().running).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.waitFor(() => expect(getSyncStatus().failures).toBe(2));
+    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.waitFor(() => expect(getSyncStatus().failures).toBe(3));
+    await vi.advanceTimersByTimeAsync(20_000);
+
+    await vi.waitFor(async () => expect((await db.outbox.get(check.id))?.status).toBe("synced"));
+    expect(getSyncStatus()).toMatchObject({ failures: 0, lastError: null });
+    expect(crewMock.storedChecks()).toHaveLength(1);
+  });
+
+  it("I-sync ngayon runs at once, even during a backoff", async () => {
+    const stop = await signInMock();
+    const check = await logCheck(stop, "collected");
+    crewMock.failNext(1);
+    goOnline();
+
+    await expect(sync()).rejects.toThrow();
+    await syncNow();
+    expect((await db.outbox.get(check.id))?.status).toBe("synced");
+  });
+
+  it("stops on an expired session and resumes after a new login", async () => {
+    const stop = await signInMock();
+    const check = await logCheck(stop, "refused", "HALO");
+    await crewMock.signOut();
+    goOnline();
+
+    await expect(sync()).rejects.toThrow();
+    expect(getSyncStatus().needsLogin).toBe(true);
+    // Nothing reached the server, so the row is still just waiting
+    expect(await db.outbox.get(check.id)).toMatchObject({ status: "pending", attempts: 0 });
+    expect((await db.syncLog.where("type").equals("error").first())?.message).toMatch(/^Mag-login ulit/);
+
+    await crewMock.signIn("TRUCK1", "000000");
+    resumeSyncAfterLogin();
+    await vi.waitFor(async () => expect((await db.outbox.get(check.id))?.status).toBe("synced"));
+    expect(getSyncStatus().needsLogin).toBe(false);
   });
 });

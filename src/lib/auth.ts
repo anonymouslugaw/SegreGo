@@ -2,7 +2,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { z } from "zod";
 import { db } from "../crew/db";
 import type { StringKey } from "../crew/strings";
-import { resetRouteState } from "../crew/sync";
+import { resetRouteState, resetSyncState, resumeSyncAfterLogin } from "../crew/sync";
 import { crewApi, isApiError } from "./api";
 import { BarangaySettingsSchema } from "./types";
 
@@ -30,6 +30,7 @@ export async function signInCrew(code: string, pin: string): Promise<CrewProfile
     { key: "deviceId", value: deviceId },
     { key: "settings", value: settings },
   ]);
+  resumeSyncAfterLogin();
   return { crewId, crewCode, deviceId };
 }
 
@@ -67,6 +68,7 @@ export async function logoutCrew(): Promise<void> {
     await Promise.all(db.tables.map((table) => table.clear()));
   });
   resetRouteState();
+  resetSyncState();
 }
 
 // Team decision (E2 P2): only the two PRD §9 login strings are shown. A non-crew account

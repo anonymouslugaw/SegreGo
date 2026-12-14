@@ -1,8 +1,9 @@
 import { manilaToday } from "../lib/dates";
-import { crewApi } from "../lib/api";
+import { crewApi, isApiError } from "../lib/api";
 import { readProfile } from "../lib/auth";
 import type { CheckInsert, ReasonCode, RouteStopRow } from "../lib/types";
 import { db, type OutboxCheck, type RouteStop } from "./db";
+import { t } from "./strings";
 
 // Sync engine: route cache (ARCHITECTURE.md §8.4), check logging (§8.2) and the sync run (§8.3).
 
@@ -125,6 +126,46 @@ export function resetRouteState(): void {
 // ---- Sync run (ARCHITECTURE.md §8.3) ----
 
 const BATCH_SIZE = 50;
+const INTERVAL_MS = 30_000;
+const BACKOFF_MS = [5_000, 10_000, 20_000, 40_000, 60_000];
+
+/** What the badge shows (P3). failures counts failed runs in a row; 0 after a success. */
+export interface SyncStatus {
+  running: boolean;
+  failures: number;
+  lastError: string | null;
+  needsLogin: boolean;
+}
+
+let status: SyncStatus = { running: false, failures: 0, lastError: null, needsLogin: false };
+const statusListeners = new Set<() => void>();
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+// Automatic runs wait until this time after a failure; the I-sync ngayon button does not
+let backoffUntil = 0;
+
+function setStatus(next: Partial<SyncStatus>): void {
+  status = { ...status, ...next };
+  for (const listener of statusListeners) listener();
+}
+
+export function subscribeSyncStatus(listener: () => void): () => void {
+  statusListeners.add(listener);
+  return () => statusListeners.delete(listener);
+}
+
+export function getSyncStatus(): SyncStatus {
+  return status;
+}
+
+/** 5 s, 10 s, 20 s, 40 s, then 60 s for every later failure in a row. */
+export function backoffDelay(failures: number): number {
+  return BACKOFF_MS[Math.min(failures, BACKOFF_MS.length) - 1] ?? 0;
+}
+
+function clearRetry(): void {
+  if (retryTimer !== null) clearTimeout(retryTimer);
+  retryTimer = null;
+}
 
 // In-memory lock: a second sync() while one runs gets the same run, never a parallel push
 let syncInFlight: Promise<void> | null = null;
@@ -148,15 +189,17 @@ export function toCheckInsert(check: OutboxCheck, deviceId: string): CheckInsert
 /** Pushes up to 50 waiting checks. Only one run at a time; does nothing offline. */
 export function sync(): Promise<void> {
   if (!syncInFlight) {
+    setStatus({ running: true });
     syncInFlight = runSync().finally(() => {
       syncInFlight = null;
+      setStatus({ running: false });
     });
   }
   return syncInFlight;
 }
 
 async function runSync(): Promise<void> {
-  if (!navigator.onLine) return;
+  if (!navigator.onLine || status.needsLogin) return;
   const profile = await readProfile();
   if (!profile) return;
 
@@ -184,6 +227,22 @@ async function pushBatch(batch: OutboxCheck[], deviceId: string): Promise<void> 
     await crewApi.pushChecks(batch.map((check) => toCheckInsert(check, deviceId)));
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
+    if (isApiError(error, "session_expired")) {
+      // Nothing reached the server: rows stay as they were, and sync waits for a new login
+      clearRetry();
+      setStatus({ needsLogin: true, lastError: detail });
+      await db.syncLog.add({ at: Date.now(), type: "error", message: `${t("auth.relogin")}: ${detail}` });
+      throw error;
+    }
+    const failures = status.failures + 1;
+    const delay = backoffDelay(failures);
+    backoffUntil = Date.now() + delay;
+    setStatus({ failures, lastError: detail });
+    clearRetry();
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      requestSync();
+    }, delay);
     await db.transaction("rw", db.outbox, db.syncLog, async () => {
       for (const check of batch) {
         await db.outbox.update(check.id, { status: "error", attempts: check.attempts + 1, lastError: detail });
@@ -200,12 +259,55 @@ async function pushBatch(batch: OutboxCheck[], deviceId: string): Promise<void> 
       await db.syncLog.add({ at: now, type: "synced", checkId: check.id, message: check.reason ?? check.result });
     }
   });
+  backoffUntil = 0;
+  clearRetry();
+  setStatus({ failures: 0, lastError: null });
+  // More than one batch waiting: keep going instead of waiting for the next tick
+  if (batch.length === BATCH_SIZE) requestSync();
 }
 
-/** Asks the sync engine to run soon (§8.2 step 3). Failures are already in the Sync log. */
+/**
+ * Automatic trigger (log, start, online, 30 s, retry timer). Waits out the backoff and an
+ * expired session. Failures are already in the Sync log and the status, so none is thrown.
+ */
 export function requestSync(): void {
-  // The error was logged by runSync and the row stays "error" for the next run
-  if (navigator.onLine) void sync().catch(() => undefined);
+  if (!navigator.onLine || status.needsLogin || Date.now() < backoffUntil) return;
+  // runSync logged the error, set the status and scheduled the retry
+  void sync().catch(() => undefined);
+}
+
+/** The I-sync ngayon button: runs now, even during a backoff. */
+export function syncNow(): Promise<void> {
+  backoffUntil = 0;
+  clearRetry();
+  return sync();
+}
+
+/** Triggers of ARCHITECTURE.md §8.3: now (app start), the online event and every 30 s. Returns a stop function. */
+export function startSyncLoop(): () => void {
+  requestSync();
+  const onOnline = () => requestSync();
+  window.addEventListener("online", onOnline);
+  const timer = setInterval(requestSync, INTERVAL_MS);
+  return () => {
+    window.removeEventListener("online", onOnline);
+    clearInterval(timer);
+  };
+}
+
+/** After a new login: the session is fresh, so sync resumes at once. */
+export function resumeSyncAfterLogin(): void {
+  backoffUntil = 0;
+  clearRetry();
+  setStatus({ needsLogin: false, failures: 0, lastError: null });
+  requestSync();
+}
+
+/** Called on logout and in tests: forget timers, backoff and status. */
+export function resetSyncState(): void {
+  backoffUntil = 0;
+  clearRetry();
+  setStatus({ running: false, failures: 0, lastError: null, needsLogin: false });
 }
 
 export type CheckResult = OutboxCheck["result"];
