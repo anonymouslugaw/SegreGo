@@ -4,6 +4,7 @@ import { db } from "../crew/db";
 import type { StringKey } from "../crew/strings";
 import { resetRouteState } from "../crew/sync";
 import { crewApi, isApiError } from "./api";
+import { BarangaySettingsSchema } from "./types";
 
 // Crew sign-in helpers (ARCHITECTURE.md §3, §8.1). Who is signed in lives in Dexie meta,
 // so the app knows its crew with no signal; the Supabase session itself is checked by sync.
@@ -19,12 +20,15 @@ export const PIN_LENGTH = 6;
 
 export async function signInCrew(code: string, pin: string): Promise<CrewProfile> {
   const { crewId, crewCode } = await crewApi.signIn(code, pin);
+  // Cached now, while there is signal: the reason sheet and bag rule must work offline (§8.2)
+  const settings = BarangaySettingsSchema.parse(await crewApi.getSettings());
   const stored = await db.meta.get("deviceId");
   const deviceId = typeof stored?.value === "string" ? stored.value : crypto.randomUUID();
   await db.meta.bulkPut([
     { key: "crewId", value: crewId },
     { key: "crewCode", value: crewCode },
     { key: "deviceId", value: deviceId },
+    { key: "settings", value: settings },
   ]);
   return { crewId, crewCode, deviceId };
 }

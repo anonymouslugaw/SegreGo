@@ -6,6 +6,8 @@ import { isApiError } from "../lib/api";
 import { logoutCrew, useProfile, useUnsyncedCount } from "../lib/auth";
 import { formatManila, manilaToday } from "../lib/dates";
 import { db, type OutboxCheck, type RouteStop } from "./db";
+import ReasonSheet from "./ReasonSheet";
+import { bagRule, readSettings } from "./reasons";
 import StopCard from "./StopCard";
 import { t } from "./strings";
 import {
@@ -28,9 +30,6 @@ interface PurokGroup {
   stops: RouteStop[];
 }
 
-// Placeholder until E4 builds ReasonSheet, which opens here, logs the refusal and calls onLogged
-function openReasonSheet(): void {}
-
 function groupByPurok(stops: RouteStop[]): PurokGroup[] {
   const groups: PurokGroup[] = [];
   for (const stop of stops) {
@@ -50,6 +49,7 @@ export default function CrewToday() {
   const stops = useLiveQuery(() => db.route.orderBy("seq").toArray(), []);
   const routeDate = useLiveQuery(readRouteDate, []);
   const forced = useLiveQuery(readForceRoute, []);
+  const settings = useLiveQuery(readSettings, []);
   const unsynced = useUnsyncedCount() ?? 0;
   const download = useSyncExternalStore(subscribeRouteDownload, getRouteDownload);
   const pressTimer = useRef<number | null>(null);
@@ -102,6 +102,7 @@ export default function CrewToday() {
             >
               {formatManila(today, { weekday: "long", month: "long", day: "numeric" }, "fil-PH")}
             </h1>
+            {settings && <p className="font-semibold">{bagRule(settings)}</p>}
           </div>
           <div className="flex flex-col items-end">
             <button
@@ -179,6 +180,7 @@ export function StopList({ stops }: { stops: RouteStop[] }) {
   // householdId → the check just logged there. Kept 10 s so its I-undo stays under the thumb
   // (team decision, E3 P3) before the stop moves to Tapos na.
   const [recent, setRecent] = useState<ReadonlyMap<string, RecentCheck>>(new Map());
+  const [refusing, setRefusing] = useState<RouteStop | null>(null);
 
   useEffect(() => {
     if (recent.size === 0) return;
@@ -216,7 +218,7 @@ export function StopList({ stops }: { stops: RouteStop[] }) {
         stop={stop}
         undoCheckId={recent.get(stop.householdId)?.checkId ?? null}
         onLogged={onLogged}
-        onRefuse={openReasonSheet}
+        onRefuse={setRefusing}
         onUndone={onUndone}
       />
     );
@@ -247,6 +249,7 @@ export function StopList({ stops }: { stops: RouteStop[] }) {
           {done.length > doneLimit && <ShowMore onClick={() => setDoneLimit((n) => n + PAGE_SIZE)} />}
         </section>
       )}
+      {refusing && <ReasonSheet stop={refusing} onLogged={onLogged} onClose={() => setRefusing(null)} />}
     </div>
   );
 }
