@@ -175,3 +175,20 @@ export async function logCheck(
   requestSync();
   return check;
 }
+
+/**
+ * Undoes a check while it is still `pending` (ARCHITECTURE.md §8.2 step 4). A check that
+ * synced, or whose sync failed and may have reached the server, stays. Its queued Sync log
+ * entry goes too (team decision, E3 P3): the log shows only checks that really wait to send.
+ * Returns false when the check could not be undone.
+ */
+export async function undoCheck(checkId: string): Promise<boolean> {
+  return db.transaction("rw", db.outbox, db.route, db.syncLog, async () => {
+    const check = await db.outbox.get(checkId);
+    if (!check || check.status !== "pending") return false;
+    await db.outbox.delete(checkId);
+    await db.route.update(check.householdId, { localResult: null });
+    await db.syncLog.filter((entry) => entry.checkId === checkId && entry.type === "queued").delete();
+    return true;
+  });
+}

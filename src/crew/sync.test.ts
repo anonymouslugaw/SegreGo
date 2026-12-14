@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { db, type RouteStop } from "./db";
-import { logCheck } from "./sync";
+import { logCheck, undoCheck } from "./sync";
 
 const STOP: RouteStop = {
   householdId: "hh-1",
@@ -68,5 +68,31 @@ describe("logCheck", () => {
     await expect(logCheck(STOP, "collected")).rejects.toThrow(/no crew/);
     expect(await db.outbox.count()).toBe(0);
     expect((await db.route.get("hh-1"))?.localResult).toBeNull();
+  });
+});
+
+describe("undoCheck", () => {
+  it("removes a pending check, its result and its queued log entry", async () => {
+    await signIn();
+    const check = await logCheck(STOP, "collected");
+    expect(await undoCheck(check.id)).toBe(true);
+    expect(await db.outbox.count()).toBe(0);
+    expect((await db.route.get("hh-1"))?.localResult).toBeNull();
+    expect(await db.syncLog.count()).toBe(0);
+  });
+
+  it("keeps a check that has synced or whose sync failed", async () => {
+    await signIn();
+    for (const status of ["synced", "error"] as const) {
+      const check = await logCheck(STOP, "collected");
+      await db.outbox.update(check.id, { status });
+      expect(await undoCheck(check.id)).toBe(false);
+      expect(await db.outbox.get(check.id)).toBeDefined();
+    }
+    expect((await db.route.get("hh-1"))?.localResult).toBe("collected");
+  });
+
+  it("returns false for an unknown check", async () => {
+    expect(await undoCheck("missing")).toBe(false);
   });
 });

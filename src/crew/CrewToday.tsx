@@ -5,7 +5,7 @@ import { APP_NAME } from "../config";
 import { isApiError } from "../lib/api";
 import { logoutCrew, useProfile, useUnsyncedCount } from "../lib/auth";
 import { formatManila, manilaToday } from "../lib/dates";
-import { db, type RouteStop } from "./db";
+import { db, type OutboxCheck, type RouteStop } from "./db";
 import StopCard from "./StopCard";
 import { t } from "./strings";
 import {
@@ -28,7 +28,7 @@ interface PurokGroup {
   stops: RouteStop[];
 }
 
-// Placeholder until E4 builds ReasonSheet, which opens here and logs the refusal
+// Placeholder until E4 builds ReasonSheet, which opens here, logs the refusal and calls onLogged
 function openReasonSheet(): void {}
 
 function groupByPurok(stops: RouteStop[]): PurokGroup[] {
@@ -165,15 +165,62 @@ function RouteBody({
 
 // Cheap phones slow down with hundreds of cards, so each part renders this many at a time
 const PAGE_SIZE = 50;
+// ARCHITECTURE.md §8.2 step 4 and PRD FR-C8
+const UNDO_MS = 10_000;
+
+interface RecentCheck {
+  checkId: string;
+  until: number;
+}
 
 export function StopList({ stops }: { stops: RouteStop[] }) {
   const [openLimit, setOpenLimit] = useState(PAGE_SIZE);
   const [doneLimit, setDoneLimit] = useState(PAGE_SIZE);
+  // householdId → the check just logged there. Kept 10 s so its I-undo stays under the thumb
+  // (team decision, E3 P3) before the stop moves to Tapos na.
+  const [recent, setRecent] = useState<ReadonlyMap<string, RecentCheck>>(new Map());
+
+  useEffect(() => {
+    if (recent.size === 0) return;
+    const soonest = Math.min(...[...recent.values()].map((r) => r.until));
+    const timer = window.setTimeout(() => {
+      setRecent((prev) => new Map([...prev].filter(([, r]) => r.until > Date.now())));
+    }, Math.max(0, soonest - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [recent]);
+
+  function onLogged(check: OutboxCheck) {
+    setRecent((prev) => new Map(prev).set(check.householdId, { checkId: check.id, until: Date.now() + UNDO_MS }));
+  }
+
+  function onUndone(stop: RouteStop) {
+    setRecent((prev) => {
+      const next = new Map(prev);
+      next.delete(stop.householdId);
+      return next;
+    });
+  }
+
   // Route order is kept in both parts, so the first open stop is always the next one to visit
-  const open = stops.filter((s) => s.localResult === null);
-  const done = stops.filter((s) => s.localResult !== null);
+  const open = stops.filter((s) => s.localResult === null || recent.has(s.householdId));
+  const done = stops.filter((s) => s.localResult !== null && !recent.has(s.householdId));
   const openPerPurok = new Map<string, number>();
-  for (const stop of open) openPerPurok.set(stop.purokName, (openPerPurok.get(stop.purokName) ?? 0) + 1);
+  for (const stop of stops) {
+    if (stop.localResult === null) openPerPurok.set(stop.purokName, (openPerPurok.get(stop.purokName) ?? 0) + 1);
+  }
+
+  function card(stop: RouteStop) {
+    return (
+      <StopCard
+        key={stop.householdId}
+        stop={stop}
+        undoCheckId={recent.get(stop.householdId)?.checkId ?? null}
+        onLogged={onLogged}
+        onRefuse={openReasonSheet}
+        onUndone={onUndone}
+      />
+    );
+  }
 
   return (
     <div>
@@ -183,9 +230,7 @@ export function StopList({ stops }: { stops: RouteStop[] }) {
             {t("today.purok", { name: group.purokName })} · {openPerPurok.get(group.purokName)}
           </h2>
           <ul>
-            {group.stops.map((stop) => (
-              <StopCard key={stop.householdId} stop={stop} onRefuse={openReasonSheet} />
-            ))}
+            {group.stops.map(card)}
           </ul>
         </section>
       ))}
@@ -197,9 +242,7 @@ export function StopList({ stops }: { stops: RouteStop[] }) {
             {t("today.done")} · {done.length}
           </h2>
           <ul>
-            {done.slice(0, doneLimit).map((stop) => (
-              <StopCard key={stop.householdId} stop={stop} onRefuse={openReasonSheet} />
-            ))}
+            {done.slice(0, doneLimit).map(card)}
           </ul>
           {done.length > doneLimit && <ShowMore onClick={() => setDoneLimit((n) => n + PAGE_SIZE)} />}
         </section>
