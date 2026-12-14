@@ -1,11 +1,12 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Check, LoaderCircle, LogOut, X } from "lucide-react";
+import { LoaderCircle, LogOut } from "lucide-react";
 import { APP_NAME } from "../config";
 import { isApiError } from "../lib/api";
 import { logoutCrew, useProfile, useUnsyncedCount } from "../lib/auth";
 import { formatManila, manilaToday } from "../lib/dates";
 import { db, type RouteStop } from "./db";
+import StopCard from "./StopCard";
 import { t } from "./strings";
 import {
   getRouteDownload,
@@ -18,7 +19,7 @@ import {
 } from "./sync";
 
 // Today screen (ARCHITECTURE.md §8.5). E2 builds the header and the cached route grouped by
-// purok; E3 adds StopCard, the Nakolekta/Hindi buttons and swipes to this file.
+// purok; E3 adds StopCard (Nakolekta/Hindi buttons, swipes) and E4 the reason sheet.
 
 const LONG_PRESS_MS = 800;
 
@@ -26,6 +27,9 @@ interface PurokGroup {
   purokName: string;
   stops: RouteStop[];
 }
+
+// Placeholder until E4 builds ReasonSheet, which opens here and logs the refusal
+function openReasonSheet(): void {}
 
 function groupByPurok(stops: RouteStop[]): PurokGroup[] {
   const groups: PurokGroup[] = [];
@@ -168,39 +172,11 @@ function RouteBody({
           </h2>
           <ul>
             {group.stops.map((stop) => (
-              <StopRow key={stop.householdId} stop={stop} />
+              <StopCard key={stop.householdId} stop={stop} onRefuse={openReasonSheet} />
             ))}
           </ul>
         </section>
       ))}
     </div>
-  );
-}
-
-function StopRow({ stop }: { stop: RouteStop }) {
-  return (
-    <li className="flex min-h-14 items-center justify-between gap-3 border-b border-gray-200 px-4 py-2">
-      <div>
-        <p className="text-xl font-semibold">{stop.label}</p>
-        {stop.addressHint && <p className="text-gray-700">{stop.addressHint}</p>}
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
-        {stop.isRecheck && (
-          <span className="rounded-md bg-amber-600 px-2 py-1 font-bold text-white">{t("today.recheck")}</span>
-        )}
-        {stop.localResult === "collected" && (
-          <span className="flex items-center gap-1 font-semibold text-green-800">
-            <Check aria-hidden="true" size={22} />
-            {t("today.collected")}
-          </span>
-        )}
-        {stop.localResult === "refused" && (
-          <span className="flex items-center gap-1 font-semibold text-red-700">
-            <X aria-hidden="true" size={22} />
-            {t("today.refused")}
-          </span>
-        )}
-      </div>
-    </li>
   );
 }

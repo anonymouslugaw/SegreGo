@@ -1,9 +1,10 @@
 import { manilaToday } from "../lib/dates";
 import { crewApi } from "../lib/api";
-import type { RouteStopRow } from "../lib/types";
-import { db, type RouteStop } from "./db";
+import { readProfile } from "../lib/auth";
+import type { ReasonCode, RouteStopRow } from "../lib/types";
+import { db, type OutboxCheck, type RouteStop } from "./db";
 
-// Route part of the sync engine (ARCHITECTURE.md §8.4). The check outbox is added in E5.
+// Sync engine: route cache (ARCHITECTURE.md §8.4) and check logging (§8.2). The sync run is added in E5.
 
 export type RouteDownload =
   | { state: "idle" }
@@ -119,4 +120,58 @@ export async function toggleForceRoute(): Promise<void> {
 export function resetRouteState(): void {
   startupDone = false;
   setDownload({ state: "idle" });
+}
+
+// ---- Check outbox (ARCHITECTURE.md §8.2). E5 adds the real sync() run. ----
+
+/** Asks the sync engine to run soon. A no-op until E5 adds the sync run. */
+export function requestSync(): void {
+  // Intentionally empty: E5 replaces this with the online-only, single-flight sync()
+}
+
+export type CheckResult = OutboxCheck["result"];
+
+/**
+ * Records one stop on this phone: the outbox row, the stop's localResult and a `queued`
+ * Sync log entry, all in one transaction so a closed app never leaves them half-written.
+ */
+export async function logCheck(
+  stop: Pick<RouteStop, "householdId" | "routeId">,
+  result: CheckResult,
+  reason: ReasonCode | null = null,
+): Promise<OutboxCheck> {
+  if ((result === "refused") !== (reason !== null)) {
+    throw new Error(`logCheck: result ${result} needs ${result === "refused" ? "a" : "no"} reason`);
+  }
+  const profile = await readProfile();
+  if (!profile) throw new Error("logCheck: no crew signed in on this phone");
+
+  const now = Date.now();
+  const check: OutboxCheck = {
+    id: crypto.randomUUID(),
+    householdId: stop.householdId,
+    routeId: stop.routeId,
+    crewId: profile.crewId,
+    checkedAt: new Date(now).toISOString(),
+    result,
+    reason,
+    hasPhoto: false,
+    photoPath: null,
+    status: "pending",
+    attempts: 0,
+    lastError: null,
+    createdAt: now,
+  };
+  await db.transaction("rw", db.outbox, db.route, db.syncLog, async () => {
+    await db.outbox.add(check);
+    await db.route.update(stop.householdId, { localResult: result });
+    await db.syncLog.add({
+      at: now,
+      type: "queued",
+      checkId: check.id,
+      message: reason ? `${result} ${reason}` : result,
+    });
+  });
+  requestSync();
+  return check;
 }
