@@ -1,8 +1,9 @@
 import { useRef, useState } from "react";
+import { useLiveQuery } from "dexie-react-hooks";
 import { Check } from "lucide-react";
 import type { ReasonCode } from "../lib/types";
 import { db, type OutboxCheck, type RouteStop } from "./db";
-import { REASON_ORDER, REASONS } from "./reasons";
+import { bagRule, enabledReasons, readSettings, REASONS } from "./reasons";
 import { t } from "./strings";
 import { logCheck } from "./sync";
 
@@ -16,6 +17,8 @@ interface ReasonSheetProps {
 }
 
 export default function ReasonSheet({ stop, onLogged, onClose }: ReasonSheetProps) {
+  // undefined while Dexie loads; null when no settings were cached
+  const settings = useLiveQuery(readSettings, []);
   const [picked, setPicked] = useState<ReasonCode | null>(null);
   const [saving, setSaving] = useState(false);
   // A ref, not state: two taps in the same frame would both see saving === false
@@ -51,7 +54,7 @@ export default function ReasonSheet({ stop, onLogged, onClose }: ReasonSheetProp
         </h2>
         <p className="mb-3 text-lg text-slate-600">{stop.label}</p>
         <div className="grid gap-2" role="radiogroup" aria-labelledby="reason-title">
-          {REASON_ORDER.map((code) => {
+          {settings !== undefined && enabledReasons(settings).map((code) => {
             const { label, icon: Icon, color } = REASONS[code];
             const selected = picked === code;
             return (
@@ -67,7 +70,12 @@ export default function ReasonSheet({ stop, onLogged, onClose }: ReasonSheetProp
                 }`}
               >
                 <Icon aria-hidden className="size-7 shrink-0" />
-                <span className="flex-1">{label}</span>
+                <span className="flex-1">
+                  {label}
+                  {code === "KULAY" && settings && (
+                    <span className="block text-base font-normal">{bagRule(settings)}</span>
+                  )}
+                </span>
                 {selected && <Check aria-hidden className="size-7 shrink-0" />}
               </button>
             );

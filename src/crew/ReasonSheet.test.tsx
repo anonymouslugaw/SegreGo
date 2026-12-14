@@ -1,6 +1,7 @@
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MOCK_SETTINGS } from "../lib/api/mockData";
 import { db, type RouteStop } from "./db";
 import ReasonSheet from "./ReasonSheet";
 
@@ -22,6 +23,7 @@ beforeEach(async () => {
     { key: "crewId", value: "crew-1" },
     { key: "crewCode", value: "TRUCK1" },
     { key: "deviceId", value: "device-1" },
+    { key: "settings", value: MOCK_SETTINGS },
   ]);
   await db.route.put(STOP);
 });
@@ -29,12 +31,12 @@ beforeEach(async () => {
 afterEach(cleanup);
 
 describe("ReasonSheet", () => {
-  it("shows the five reasons and keeps I-save off until one is picked", () => {
+  it("shows the five reasons and keeps I-save off until one is picked", async () => {
     render(<ReasonSheet stop={STOP} onLogged={vi.fn()} onClose={vi.fn()} />);
-    const chips = screen.getAllByRole("radio");
+    const chips = await screen.findAllByRole("radio");
     expect(chips.map((c) => c.textContent)).toEqual([
       "Halo-halo",
-      "Maling supot",
+      "Maling supotBasa: itim · Tuyo: puti",
       "May mabebenta",
       "Mapanganib",
       "Bubog / matulis",
@@ -46,7 +48,7 @@ describe("ReasonSheet", () => {
     const onLogged = vi.fn();
     const onClose = vi.fn();
     render(<ReasonSheet stop={STOP} onLogged={onLogged} onClose={onClose} />);
-    fireEvent.click(screen.getByRole("radio", { name: "Maling supot" }));
+    fireEvent.click(await screen.findByRole("radio", { name: /Maling supot/ }));
     fireEvent.click(screen.getByRole("button", { name: "I-save" }));
 
     await waitFor(() => expect(onClose).toHaveBeenCalled());
@@ -59,11 +61,26 @@ describe("ReasonSheet", () => {
   it("saves nothing on Kanselahin", async () => {
     const onClose = vi.fn();
     render(<ReasonSheet stop={STOP} onLogged={vi.fn()} onClose={onClose} />);
-    fireEvent.click(screen.getByRole("radio", { name: "Halo-halo" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "Halo-halo" }));
     fireEvent.click(screen.getByRole("button", { name: "Kanselahin" }));
 
     expect(onClose).toHaveBeenCalled();
     expect(await db.outbox.count()).toBe(0);
     expect((await db.route.get("hh-1"))?.localResult).toBeNull();
+  });
+
+  it("shows only the reasons enabled in the cached settings", async () => {
+    await db.meta.put({ key: "settings", value: { ...MOCK_SETTINGS, enabled_reasons: ["MATULIS", "HALO"] } });
+    render(<ReasonSheet stop={STOP} onLogged={vi.fn()} onClose={vi.fn()} />);
+    await waitFor(() =>
+      expect(screen.getAllByRole("radio").map((c) => c.textContent)).toEqual(["Halo-halo", "Bubog / matulis"]),
+    );
+  });
+
+  it("shows the bag rule from settings on the KULAY chip", async () => {
+    await db.meta.put({ key: "settings", value: { ...MOCK_SETTINGS, wet_bag_color: "green", dry_bag_color: "white" } });
+    render(<ReasonSheet stop={STOP} onLogged={vi.fn()} onClose={vi.fn()} />);
+    const chip = await screen.findByRole("radio", { name: /Maling supot/ });
+    expect(chip.textContent).toContain("Basa: berde · Tuyo: puti");
   });
 });

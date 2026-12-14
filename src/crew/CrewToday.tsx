@@ -7,6 +7,7 @@ import { logoutCrew, useProfile, useUnsyncedCount } from "../lib/auth";
 import { formatManila, manilaToday } from "../lib/dates";
 import { db, type OutboxCheck, type RouteStop } from "./db";
 import ReasonSheet from "./ReasonSheet";
+import { bagRule, readSettings } from "./reasons";
 import StopCard from "./StopCard";
 import { t } from "./strings";
 import {
@@ -48,6 +49,7 @@ export default function CrewToday() {
   const stops = useLiveQuery(() => db.route.orderBy("seq").toArray(), []);
   const routeDate = useLiveQuery(readRouteDate, []);
   const forced = useLiveQuery(readForceRoute, []);
+  const settings = useLiveQuery(readSettings, []);
   const unsynced = useUnsyncedCount() ?? 0;
   const download = useSyncExternalStore(subscribeRouteDownload, getRouteDownload);
   const pressTimer = useRef<number | null>(null);
@@ -100,6 +102,7 @@ export default function CrewToday() {
             >
               {formatManila(today, { weekday: "long", month: "long", day: "numeric" }, "fil-PH")}
             </h1>
+            {settings && <p className="font-semibold">{bagRule(settings)}</p>}
           </div>
           <div className="flex flex-col items-end">
             <button
