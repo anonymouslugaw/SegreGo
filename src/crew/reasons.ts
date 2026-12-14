@@ -18,3 +18,6 @@ export const REASONS: Record<ReasonCode, ReasonInfo> = {
   PANGANIB: { code: "PANGANIB", label: "Mapanganib", icon: TriangleAlert, color: "#B91C1C" },
   MATULIS: { code: "MATULIS", label: "Bubog / matulis", icon: Scissors, color: "#334155" },
 };
+
+// Chip order on the sheet, as listed in PRD.md §7.2
+export const REASON_ORDER: readonly ReasonCode[] = ["HALO", "KULAY", "BENTA", "PANGANIB", "MATULIS"];

@@ -6,6 +6,7 @@ import { isApiError } from "../lib/api";
 import { logoutCrew, useProfile, useUnsyncedCount } from "../lib/auth";
 import { formatManila, manilaToday } from "../lib/dates";
 import { db, type OutboxCheck, type RouteStop } from "./db";
+import ReasonSheet from "./ReasonSheet";
 import StopCard from "./StopCard";
 import { t } from "./strings";
 import {
@@ -27,9 +28,6 @@ interface PurokGroup {
   purokName: string;
   stops: RouteStop[];
 }
-
-// Placeholder until E4 builds ReasonSheet, which opens here, logs the refusal and calls onLogged
-function openReasonSheet(): void {}
 
 function groupByPurok(stops: RouteStop[]): PurokGroup[] {
   const groups: PurokGroup[] = [];
@@ -179,6 +177,7 @@ export function StopList({ stops }: { stops: RouteStop[] }) {
   // householdId → the check just logged there. Kept 10 s so its I-undo stays under the thumb
   // (team decision, E3 P3) before the stop moves to Tapos na.
   const [recent, setRecent] = useState<ReadonlyMap<string, RecentCheck>>(new Map());
+  const [refusing, setRefusing] = useState<RouteStop | null>(null);
 
   useEffect(() => {
     if (recent.size === 0) return;
@@ -216,7 +215,7 @@ export function StopList({ stops }: { stops: RouteStop[] }) {
         stop={stop}
         undoCheckId={recent.get(stop.householdId)?.checkId ?? null}
         onLogged={onLogged}
-        onRefuse={openReasonSheet}
+        onRefuse={setRefusing}
         onUndone={onUndone}
       />
     );
@@ -247,6 +246,7 @@ export function StopList({ stops }: { stops: RouteStop[] }) {
           {done.length > doneLimit && <ShowMore onClick={() => setDoneLimit((n) => n + PAGE_SIZE)} />}
         </section>
       )}
+      {refusing && <ReasonSheet stop={refusing} onLogged={onLogged} onClose={() => setRefusing(null)} />}
     </div>
   );
 }
