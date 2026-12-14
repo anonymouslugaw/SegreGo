@@ -1,0 +1,52 @@
+// Every crew UI string (PRD §9). Keys match the PRD table exactly.
+export const strings = {
+  "login.title": "Mag-login",
+  "login.code": "Code ng truck",
+  "login.pin": "PIN",
+  "login.submit": "Pasok",
+  "login.wrongPin": "Mali ang PIN",
+  "login.offline": "Kailangan ng signal para mag-login",
+  logout: "Mag-logout",
+  "today.collected": "Nakolekta",
+  "today.refused": "Hindi",
+  "today.recheck": "RE-CHECK",
+  "today.pending": "{n} naghihintay ipadala",
+  "today.allSynced": "Lahat naipadala na",
+  "today.thanks": "{n} salamat ngayong linggo",
+  "today.bagRule": "Basa: {wet} · Tuyo: {dry}",
+  "today.noRoute": "Walang ruta ngayon",
+  "today.staleRoute": "I-download muna ang ruta habang may signal",
+  "today.undo": "I-undo",
+  "today.showMore": "Ipakita pa",
+  "today.collectionDays": "Kolekta tuwing: {days}",
+  "reason.title": "Bakit hindi nakolekta?",
+  "reason.photo": "Kunan ng litrato",
+  "reason.photoNote": "Litrato ng basura lang po",
+  "reason.save": "I-save",
+  "reason.cancel": "Kanselahin",
+  "sync.now": "I-sync ngayon",
+  "sync.receipt": "Naka-sync • {reason} • SMS naka-queue (isang beses lang)",
+  "sync.error": "Hindi naipadala: {message}. Susubukan ulit.",
+  "auth.relogin": "Mag-login ulit",
+  "colors.black": "itim",
+  "colors.white": "puti",
+  "colors.green": "berde",
+} as const;
+
+export type StringKey = keyof typeof strings;
+
+// Pulls the {placeholder} names out of a string so t() can require exactly those.
+type Placeholders<S extends string> = S extends `${string}{${infer P}}${infer Rest}`
+  ? P | Placeholders<Rest>
+  : never;
+
+type Vars<K extends StringKey> = [Placeholders<(typeof strings)[K]>] extends [never]
+  ? []
+  : [vars: Record<Placeholders<(typeof strings)[K]>, string | number>];
+
+export function t<K extends StringKey>(key: K, ...args: Vars<K>): string {
+  const vars: Record<string, string | number> = args[0] ?? {};
+  return strings[key].replace(/\{(\w+)\}/g, (match, name: string) =>
+    name in vars ? String(vars[name]) : match,
+  );
+}
