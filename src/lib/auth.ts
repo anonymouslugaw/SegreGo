@@ -2,6 +2,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { z } from "zod";
 import { db } from "../crew/db";
 import type { StringKey } from "../crew/strings";
+import { resetRouteState } from "../crew/sync";
 import { crewApi, isApiError } from "./api";
 
 // Crew sign-in helpers (ARCHITECTURE.md §3, §8.1). Who is signed in lives in Dexie meta,
@@ -41,6 +42,27 @@ export async function readProfile(): Promise<CrewProfile | null> {
 /** undefined while Dexie is loading, null when signed out. Updates live when meta changes. */
 export function useProfile(): CrewProfile | null | undefined {
   return useLiveQuery(readProfile, []);
+}
+
+/** Checks on this phone that the server doesn't have yet. */
+export function countUnsynced(): Promise<number> {
+  return db.outbox.where("status").notEqual("synced").count();
+}
+
+export function useUnsyncedCount(): number | undefined {
+  return useLiveQuery(countUnsynced, []);
+}
+
+// Team decision (E2 P3): logout wipes this phone's database, but never while checks are
+// still waiting to sync, because that would silently lose real refusals.
+export async function logoutCrew(): Promise<void> {
+  const unsynced = await countUnsynced();
+  if (unsynced > 0) throw new Error(`logoutCrew: ${unsynced} unsynced checks would be lost`);
+  await crewApi.signOut();
+  await db.transaction("rw", db.tables, async () => {
+    await Promise.all(db.tables.map((table) => table.clear()));
+  });
+  resetRouteState();
 }
 
 // Team decision (E2 P2): only the two PRD §9 login strings are shown. A non-crew account

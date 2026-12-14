@@ -1,6 +1,7 @@
 import { lazy, Suspense, type ReactNode } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import CrewLogin from "./crew/CrewLogin";
+import CrewToday from "./crew/CrewToday";
 import { isMockMode } from "./lib/api";
 import { useProfile } from "./lib/auth";
 import { MockBanner } from "./shared/MockBanner";
@@ -26,7 +27,7 @@ function AppRoutes() {
         path="/crew"
         element={
           <RequireCrew>
-            <Placeholder path="/crew" name="Today" />
+            <CrewToday />
           </RequireCrew>
         }
       />

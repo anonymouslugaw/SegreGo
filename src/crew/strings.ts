@@ -22,6 +22,8 @@ export const strings = {
   "today.undo": "I-undo",
   "today.showMore": "Ipakita pa",
   "today.collectionDays": "Kolekta tuwing: {days}",
+  // ARCHITECTURE.md §4 (puroks.name is "shown as Purok {name}")
+  "today.purok": "Purok {name}",
   "reason.title": "Bakit hindi nakolekta?",
   "reason.photo": "Kunan ng litrato",
   "reason.photoNote": "Litrato ng basura lang po",
