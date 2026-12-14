@@ -99,13 +99,12 @@ describe("Crew login", () => {
 });
 
 describe("Route download", () => {
-  it("shows 600 stops grouped by purok on a collection day", async () => {
+  it("downloads 600 stops and shows the first 50, grouped by purok, on a collection day", async () => {
     await signInCrew("TRUCK1", "000000");
     renderAt("/crew");
-    for (const purok of ["1", "2", "3"]) {
-      expect(await screen.findByRole("heading", { name: `Purok ${purok} · 200` })).toBeTruthy();
-    }
-    expect(screen.getAllByRole("listitem")).toHaveLength(600);
+    // E3: only 50 stops render at a time (Ipakita pa loads more); the heading counts the whole purok
+    expect(await screen.findByRole("heading", { name: "Purok 1 · 200" })).toBeTruthy();
+    expect(screen.getAllByRole("listitem")).toHaveLength(50);
     expect(await db.route.count()).toBe(600);
     expect((await db.meta.get("routeDate"))?.value).toBe("2026-12-14");
   });
@@ -130,7 +129,8 @@ describe("Route download", () => {
     setOnline(false);
     resetRouteState(); // a reload starts a fresh app
     renderAt("/crew");
-    expect(await screen.findByRole("heading", { name: "Purok 3 · 200" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Purok 1 · 200" })).toBeTruthy();
+    expect(screen.getAllByRole("listitem")).toHaveLength(50);
   });
 
   it("shows the stale-route message offline with yesterday's cache", async () => {

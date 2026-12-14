@@ -1,11 +1,12 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Check, LoaderCircle, LogOut, X } from "lucide-react";
+import { LoaderCircle, LogOut } from "lucide-react";
 import { APP_NAME } from "../config";
 import { isApiError } from "../lib/api";
 import { logoutCrew, useProfile, useUnsyncedCount } from "../lib/auth";
 import { formatManila, manilaToday } from "../lib/dates";
-import { db, type RouteStop } from "./db";
+import { db, type OutboxCheck, type RouteStop } from "./db";
+import StopCard from "./StopCard";
 import { t } from "./strings";
 import {
   getRouteDownload,
@@ -18,7 +19,7 @@ import {
 } from "./sync";
 
 // Today screen (ARCHITECTURE.md §8.5). E2 builds the header and the cached route grouped by
-// purok; E3 adds StopCard, the Nakolekta/Hindi buttons and swipes to this file.
+// purok; E3 adds StopCard (Nakolekta/Hindi buttons, swipes) and E4 the reason sheet.
 
 const LONG_PRESS_MS = 800;
 
@@ -26,6 +27,9 @@ interface PurokGroup {
   purokName: string;
   stops: RouteStop[];
 }
+
+// Placeholder until E4 builds ReasonSheet, which opens here, logs the refusal and calls onLogged
+function openReasonSheet(): void {}
 
 function groupByPurok(stops: RouteStop[]): PurokGroup[] {
   const groups: PurokGroup[] = [];
@@ -156,51 +160,109 @@ function RouteBody({
     return <p className="p-8 text-center text-xl font-semibold">{t("today.noRoute")}</p>;
   }
 
+  return <StopList stops={stops} />;
+}
+
+// Cheap phones slow down with hundreds of cards, so each part renders this many at a time
+const PAGE_SIZE = 50;
+// ARCHITECTURE.md §8.2 step 4 and PRD FR-C8
+const UNDO_MS = 10_000;
+
+interface RecentCheck {
+  checkId: string;
+  until: number;
+}
+
+export function StopList({ stops }: { stops: RouteStop[] }) {
+  const [openLimit, setOpenLimit] = useState(PAGE_SIZE);
+  const [doneLimit, setDoneLimit] = useState(PAGE_SIZE);
+  // householdId → the check just logged there. Kept 10 s so its I-undo stays under the thumb
+  // (team decision, E3 P3) before the stop moves to Tapos na.
+  const [recent, setRecent] = useState<ReadonlyMap<string, RecentCheck>>(new Map());
+
+  useEffect(() => {
+    if (recent.size === 0) return;
+    const soonest = Math.min(...[...recent.values()].map((r) => r.until));
+    const timer = window.setTimeout(() => {
+      setRecent((prev) => new Map([...prev].filter(([, r]) => r.until > Date.now())));
+    }, Math.max(0, soonest - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [recent]);
+
+  function onLogged(check: OutboxCheck) {
+    setRecent((prev) => new Map(prev).set(check.householdId, { checkId: check.id, until: Date.now() + UNDO_MS }));
+  }
+
+  function onUndone(stop: RouteStop) {
+    setRecent((prev) => {
+      const next = new Map(prev);
+      next.delete(stop.householdId);
+      return next;
+    });
+  }
+
+  // Route order is kept in both parts, so the first open stop is always the next one to visit
+  const open = stops.filter((s) => s.localResult === null || recent.has(s.householdId));
+  const done = stops.filter((s) => s.localResult !== null && !recent.has(s.householdId));
+  const openPerPurok = new Map<string, number>();
+  for (const stop of stops) {
+    if (stop.localResult === null) openPerPurok.set(stop.purokName, (openPerPurok.get(stop.purokName) ?? 0) + 1);
+  }
+
+  function card(stop: RouteStop) {
+    return (
+      <StopCard
+        key={stop.householdId}
+        stop={stop}
+        undoCheckId={recent.get(stop.householdId)?.checkId ?? null}
+        onLogged={onLogged}
+        onRefuse={openReasonSheet}
+        onUndone={onUndone}
+      />
+    );
+  }
+
   return (
     <div>
-      {groupByPurok(stops).map((group) => (
+      {groupByPurok(open.slice(0, openLimit)).map((group) => (
         <section key={group.purokName} aria-labelledby={`purok-${group.purokName}`}>
-          <h2
-            id={`purok-${group.purokName}`}
-            className="sticky top-[5.5rem] bg-gray-100 px-4 py-2 text-xl font-bold"
-          >
-            {t("today.purok", { name: group.purokName })} · {group.stops.length}
+          <h2 id={`purok-${group.purokName}`} className={HEADING}>
+            {t("today.purok", { name: group.purokName })} · {openPerPurok.get(group.purokName)}
           </h2>
           <ul>
-            {group.stops.map((stop) => (
-              <StopRow key={stop.householdId} stop={stop} />
-            ))}
+            {group.stops.map(card)}
           </ul>
         </section>
       ))}
+      {open.length > openLimit && <ShowMore onClick={() => setOpenLimit((n) => n + PAGE_SIZE)} />}
+
+      {done.length > 0 && (
+        <section aria-labelledby="stops-done">
+          <h2 id="stops-done" className={HEADING}>
+            {t("today.done")} · {done.length}
+          </h2>
+          <ul>
+            {done.slice(0, doneLimit).map(card)}
+          </ul>
+          {done.length > doneLimit && <ShowMore onClick={() => setDoneLimit((n) => n + PAGE_SIZE)} />}
+        </section>
+      )}
     </div>
   );
 }
 
-function StopRow({ stop }: { stop: RouteStop }) {
+const HEADING = "sticky top-[5.5rem] bg-gray-100 px-4 py-2 text-xl font-bold";
+
+function ShowMore({ onClick }: { onClick: () => void }) {
   return (
-    <li className="flex min-h-14 items-center justify-between gap-3 border-b border-gray-200 px-4 py-2">
-      <div>
-        <p className="text-xl font-semibold">{stop.label}</p>
-        {stop.addressHint && <p className="text-gray-700">{stop.addressHint}</p>}
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
-        {stop.isRecheck && (
-          <span className="rounded-md bg-amber-600 px-2 py-1 font-bold text-white">{t("today.recheck")}</span>
-        )}
-        {stop.localResult === "collected" && (
-          <span className="flex items-center gap-1 font-semibold text-green-800">
-            <Check aria-hidden="true" size={22} />
-            {t("today.collected")}
-          </span>
-        )}
-        {stop.localResult === "refused" && (
-          <span className="flex items-center gap-1 font-semibold text-red-700">
-            <X aria-hidden="true" size={22} />
-            {t("today.refused")}
-          </span>
-        )}
-      </div>
-    </li>
+    <div className="p-4">
+      <button
+        type="button"
+        onClick={onClick}
+        className="min-h-14 w-full rounded-xl border-2 border-teal-800 text-xl font-bold text-teal-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-teal-700"
+      >
+        {t("today.showMore")}
+      </button>
+    </div>
   );
 }
