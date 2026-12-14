@@ -1,7 +1,15 @@
 import "fake-indexeddb/auto";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { db, type RouteStop } from "./db";
-import { logCheck, undoCheck } from "./sync";
+import { crewMock } from "../lib/api/crewMock";
+import { manilaToday } from "../lib/dates";
+import { logCheck, sync, undoCheck } from "./sync";
+
+// Sync talks to the in-memory mock, never to a real backend (ARCHITECTURE.md §15)
+vi.mock("../lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/api")>()),
+  crewApi: (await import("../lib/api/crewMock")).crewMock,
+}));
 
 const STOP: RouteStop = {
   householdId: "hh-1",
@@ -24,9 +32,13 @@ async function signIn() {
 }
 
 beforeEach(async () => {
+  // Offline, so logging a check starts no sync and the check stays pending (E5)
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   await Promise.all(db.tables.map((table) => table.clear()));
   await db.route.put(STOP);
 });
+
+afterEach(() => vi.restoreAllMocks());
 
 describe("logCheck", () => {
   it("writes a pending outbox row, the stop's result and a queued log entry", async () => {
@@ -94,5 +106,112 @@ describe("undoCheck", () => {
 
   it("returns false for an unknown check", async () => {
     expect(await undoCheck("missing")).toBe(false);
+  });
+});
+
+describe("sync", () => {
+  async function signInMock(): Promise<RouteStop[]> {
+    crewMock.reset();
+    const { crewId, crewCode } = await crewMock.signIn("TRUCK1", "000000");
+    await db.meta.bulkPut([
+      { key: "crewId", value: crewId },
+      { key: "crewCode", value: crewCode },
+      { key: "deviceId", value: "device-1" },
+    ]);
+    const rows = await crewMock.getCrewRoute(manilaToday(), true);
+    return rows.slice(0, 60).map((r, i) => ({
+      ...STOP,
+      householdId: r.household_id,
+      routeId: r.route_id,
+      seq: i + 1,
+    }));
+  }
+
+  function goOnline() {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  }
+
+  it("sends pending checks once and marks them synced", async () => {
+    const stops = await signInMock();
+    const a = await logCheck(stops[0]!, "collected");
+    const b = await logCheck(stops[1]!, "refused", "HALO");
+    goOnline();
+
+    await sync();
+    await sync();
+
+    expect(crewMock.storedChecks().map((c) => c.id).sort()).toEqual([a.id, b.id].sort());
+    expect((await db.outbox.toArray()).every((c) => c.status === "synced")).toBe(true);
+    expect(await db.syncLog.where("type").equals("synced").count()).toBe(2);
+  });
+
+  it("sends at most 50 checks per run, oldest first", async () => {
+    const stops = await signInMock();
+    for (const stop of stops) await logCheck(stop, "collected");
+    goOnline();
+
+    await sync();
+    expect(crewMock.storedChecks()).toHaveLength(50);
+    expect(await db.outbox.where("status").equals("pending").count()).toBe(10);
+    await sync();
+    expect(crewMock.storedChecks()).toHaveLength(60);
+  });
+
+  it("marks the batch as error on a network failure and sends it on the next run", async () => {
+    const stops = await signInMock();
+    const check = await logCheck(stops[0]!, "collected");
+    goOnline();
+    crewMock.failNext(1);
+
+    await expect(sync()).rejects.toThrow();
+    expect(await db.outbox.get(check.id)).toMatchObject({ status: "error", attempts: 1 });
+    expect(await db.syncLog.where("type").equals("error").count()).toBe(1);
+
+    await sync();
+    expect(await db.outbox.get(check.id)).toMatchObject({ status: "synced", lastError: null });
+    expect(crewMock.storedChecks()).toHaveLength(1);
+  });
+
+  it("runs once at a time: a second call while one runs shares it", async () => {
+    const stops = await signInMock();
+    await logCheck(stops[0]!, "collected");
+    goOnline();
+
+    expect(sync()).toBe(sync());
+    await sync();
+  });
+
+  it("does nothing offline", async () => {
+    const stops = await signInMock();
+    await logCheck(stops[0]!, "collected");
+
+    await sync();
+    expect(crewMock.storedChecks()).toHaveLength(0);
+    expect(await db.outbox.where("status").equals("pending").count()).toBe(1);
+  });
+
+  it("refuses to undo a check while it is being pushed", async () => {
+    const stops = await signInMock();
+    const check = await logCheck(stops[0]!, "collected");
+    goOnline();
+
+    // Hold the push open: the server may already have the row while it still reads pending
+    const push = crewMock.pushChecks.bind(crewMock);
+    let release = () => {};
+    const pushStarted = new Promise<void>((started) => {
+      vi.spyOn(crewMock, "pushChecks").mockImplementation(async (rows) => {
+        started();
+        await new Promise<void>((r) => (release = r));
+        return push(rows);
+      });
+    });
+
+    const run = sync();
+    await pushStarted;
+    expect(await undoCheck(check.id)).toBe(false);
+    release();
+    await run;
+    expect(crewMock.storedChecks()).toHaveLength(1);
+    expect(await db.outbox.get(check.id)).toMatchObject({ status: "synced" });
   });
 });

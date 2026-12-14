@@ -1,10 +1,10 @@
 import { manilaToday } from "../lib/dates";
 import { crewApi } from "../lib/api";
 import { readProfile } from "../lib/auth";
-import type { ReasonCode, RouteStopRow } from "../lib/types";
+import type { CheckInsert, ReasonCode, RouteStopRow } from "../lib/types";
 import { db, type OutboxCheck, type RouteStop } from "./db";
 
-// Sync engine: route cache (ARCHITECTURE.md §8.4) and check logging (§8.2). The sync run is added in E5.
+// Sync engine: route cache (ARCHITECTURE.md §8.4), check logging (§8.2) and the sync run (§8.3).
 
 export type RouteDownload =
   | { state: "idle" }
@@ -122,11 +122,90 @@ export function resetRouteState(): void {
   setDownload({ state: "idle" });
 }
 
-// ---- Check outbox (ARCHITECTURE.md §8.2). E5 adds the real sync() run. ----
+// ---- Sync run (ARCHITECTURE.md §8.3) ----
 
-/** Asks the sync engine to run soon. A no-op until E5 adds the sync run. */
+const BATCH_SIZE = 50;
+
+// In-memory lock: a second sync() while one runs gets the same run, never a parallel push
+let syncInFlight: Promise<void> | null = null;
+// Checks the current run is pushing: still "pending" locally, but maybe already on the server
+const pushing = new Set<string>();
+
+export function toCheckInsert(check: OutboxCheck, deviceId: string): CheckInsert {
+  return {
+    id: check.id,
+    household_id: check.householdId,
+    crew_id: check.crewId,
+    route_id: check.routeId,
+    checked_at: check.checkedAt,
+    result: check.result,
+    reason: check.reason,
+    photo_path: check.photoPath,
+    device_id: deviceId,
+  };
+}
+
+/** Pushes up to 50 waiting checks. Only one run at a time; does nothing offline. */
+export function sync(): Promise<void> {
+  if (!syncInFlight) {
+    syncInFlight = runSync().finally(() => {
+      syncInFlight = null;
+    });
+  }
+  return syncInFlight;
+}
+
+async function runSync(): Promise<void> {
+  if (!navigator.onLine) return;
+  const profile = await readProfile();
+  if (!profile) return;
+
+  // Read and mark in one transaction, so undoCheck (also a transaction) sees either the
+  // row before this run took it or the mark, never a row that is being pushed unmarked
+  const batch = await db.transaction("rw", db.outbox, async () => {
+    // Oldest first; "error" rows are retried with the pending ones
+    const rows = await db.outbox.where("status").anyOf("pending", "error").sortBy("createdAt");
+    const taken = rows.slice(0, BATCH_SIZE);
+    for (const check of taken) pushing.add(check.id);
+    return taken;
+  });
+  if (batch.length === 0) return;
+
+  try {
+    await pushBatch(batch, profile.deviceId);
+  } finally {
+    // Only after the status is written: until then the row still reads "pending"
+    pushing.clear();
+  }
+}
+
+async function pushBatch(batch: OutboxCheck[], deviceId: string): Promise<void> {
+  try {
+    await crewApi.pushChecks(batch.map((check) => toCheckInsert(check, deviceId)));
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    await db.transaction("rw", db.outbox, db.syncLog, async () => {
+      for (const check of batch) {
+        await db.outbox.update(check.id, { status: "error", attempts: check.attempts + 1, lastError: detail });
+      }
+      await db.syncLog.add({ at: Date.now(), type: "error", message: `sync: ${detail}` });
+    });
+    throw error;
+  }
+
+  const now = Date.now();
+  await db.transaction("rw", db.outbox, db.syncLog, async () => {
+    for (const check of batch) {
+      await db.outbox.update(check.id, { status: "synced", lastError: null });
+      await db.syncLog.add({ at: now, type: "synced", checkId: check.id, message: check.reason ?? check.result });
+    }
+  });
+}
+
+/** Asks the sync engine to run soon (§8.2 step 3). Failures are already in the Sync log. */
 export function requestSync(): void {
-  // Intentionally empty: E5 replaces this with the online-only, single-flight sync()
+  // The error was logged by runSync and the row stays "error" for the next run
+  if (navigator.onLine) void sync().catch(() => undefined);
 }
 
 export type CheckResult = OutboxCheck["result"];
@@ -185,7 +264,7 @@ export async function logCheck(
 export async function undoCheck(checkId: string): Promise<boolean> {
   return db.transaction("rw", db.outbox, db.route, db.syncLog, async () => {
     const check = await db.outbox.get(checkId);
-    if (!check || check.status !== "pending") return false;
+    if (!check || check.status !== "pending" || pushing.has(checkId)) return false;
     await db.outbox.delete(checkId);
     await db.route.update(check.householdId, { localResult: null });
     await db.syncLog.filter((entry) => entry.checkId === checkId && entry.type === "queued").delete();

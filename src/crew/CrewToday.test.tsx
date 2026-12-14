@@ -1,5 +1,5 @@
 import "fake-indexeddb/auto";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { StopList } from "./CrewToday";
@@ -83,7 +83,14 @@ function firstCard() {
 }
 
 describe("logging and undo", () => {
-  afterEach(() => vi.useRealTimers());
+  beforeEach(() => {
+    // Offline, so logging a check starts no sync and the check stays pending (E5)
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
 
   it("keeps a just-collected stop on top with I-undo for 10 s, then moves it to Tapos na", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true });

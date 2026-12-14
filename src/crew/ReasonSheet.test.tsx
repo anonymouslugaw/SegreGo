@@ -18,6 +18,8 @@ const STOP: RouteStop = {
 };
 
 beforeEach(async () => {
+  // Offline, so logging a check starts no sync and the check stays pending (E5)
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   await Promise.all(db.tables.map((table) => table.clear()));
   await db.meta.bulkPut([
     { key: "crewId", value: "crew-1" },
@@ -28,7 +30,10 @@ beforeEach(async () => {
   await db.route.put(STOP);
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 describe("ReasonSheet", () => {
   it("shows the five reasons and keeps I-save off until one is picked", async () => {
