@@ -6,6 +6,9 @@ export const strings = {
   "login.submit": "Pasok",
   "login.wrongPin": "Mali ang PIN",
   "login.offline": "Kailangan ng signal para mag-login",
+  // Not in PRD §9 yet: screen-reader labels for the PIN keypad's icon keys (team decision, E2 P2)
+  "login.clear": "Burahin lahat",
+  "login.backspace": "Burahin",
   logout: "Mag-logout",
   "today.collected": "Nakolekta",
   "today.refused": "Hindi",

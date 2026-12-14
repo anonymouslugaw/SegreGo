@@ -1,6 +1,8 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
+import CrewLogin from "./crew/CrewLogin";
 import { isMockMode } from "./lib/api";
+import { useProfile } from "./lib/auth";
 import { MockBanner } from "./shared/MockBanner";
 import { Placeholder } from "./shared/Placeholder";
 
@@ -20,9 +22,23 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/" element={<Navigate to="/crew" replace />} />
-      <Route path="/crew" element={<Placeholder path="/crew" name="Today" />} />
-      <Route path="/crew/login" element={<Placeholder path="/crew/login" name="Login" />} />
-      <Route path="/crew/sync" element={<Placeholder path="/crew/sync" name="Sync log" />} />
+      <Route
+        path="/crew"
+        element={
+          <RequireCrew>
+            <Placeholder path="/crew" name="Today" />
+          </RequireCrew>
+        }
+      />
+      <Route path="/crew/login" element={<CrewLogin />} />
+      <Route
+        path="/crew/sync"
+        element={
+          <RequireCrew>
+            <Placeholder path="/crew/sync" name="Sync log" />
+          </RequireCrew>
+        }
+      />
       <Route
         path="/admin/*"
         element={
@@ -34,4 +50,12 @@ function AppRoutes() {
       <Route path="*" element={<Navigate to="/crew" replace />} />
     </Routes>
   );
+}
+
+// Reads the signed-in crew from Dexie, so it works with no signal (ARCHITECTURE.md §8.1)
+function RequireCrew({ children }: { children: ReactNode }) {
+  const profile = useProfile();
+  if (profile === undefined) return null;
+  if (profile === null) return <Navigate to="/crew/login" replace />;
+  return children;
 }
