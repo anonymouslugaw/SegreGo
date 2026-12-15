@@ -17,6 +17,8 @@ let download: RouteDownload = { state: "idle" };
 const listeners = new Set<() => void>();
 let inFlight: Promise<void> | null = null;
 let startupDone = false;
+// Set while logout waits for running work: nothing new may start and write after the wipe
+let paused = false;
 
 function setDownload(next: RouteDownload): void {
   download = next;
@@ -64,6 +66,7 @@ function toStop(row: RouteStopRow, kept: Map<string, RouteStop["localResult"]>):
 /** Downloads today's route and replaces the cache. Concurrent calls share one request. */
 export function downloadRoute(): Promise<void> {
   if (!inFlight) {
+    if (paused) return Promise.resolve();
     inFlight = runDownload().finally(() => {
       inFlight = null;
     });
@@ -102,7 +105,9 @@ async function runDownload(): Promise<void> {
  * Errors are kept in the download store for the screen to show, not thrown.
  */
 export async function refreshRouteIfNeeded(): Promise<void> {
-  if (!navigator.onLine) return;
+  if (!navigator.onLine || paused) return;
+  // Signed out (just after a logout wipe): a download would only fail and log an error
+  if (!(await readProfile())) return;
   const stale = isRouteStale(await readRouteDate());
   if (startupDone && !stale) return;
   startupDone = true;
@@ -112,6 +117,7 @@ export async function refreshRouteIfNeeded(): Promise<void> {
 
 /** The hidden demo toggle (long-press the date): flips force mode and downloads again. */
 export async function toggleForceRoute(): Promise<void> {
+  if (paused) return;
   await db.meta.put({ key: "forceRoute", value: !(await readForceRoute()) });
   // As above: a failure is shown from the download store
   if (navigator.onLine) await downloadRoute().catch(() => undefined);
@@ -191,6 +197,7 @@ export function toCheckInsert(check: OutboxCheck, deviceId: string): CheckInsert
 /** Pushes up to 50 waiting checks. Only one run at a time; does nothing offline. */
 export function sync(): Promise<void> {
   if (!syncInFlight) {
+    if (paused) return Promise.resolve();
     setStatus({ running: true });
     syncInFlight = runSync().finally(() => {
       syncInFlight = null;
@@ -361,7 +368,7 @@ async function pushBatch(batch: OutboxCheck[], deviceId: string): Promise<void> 
  * expired session. Failures are already in the Sync log and the status, so none is thrown.
  */
 export function requestSync(): void {
-  if (!navigator.onLine || status.needsLogin || Date.now() < backoffUntil) return;
+  if (!navigator.onLine || paused || status.needsLogin || Date.now() < backoffUntil) return;
   // runSync logged the error, set the status and scheduled the retry
   void sync().catch(() => undefined);
 }
@@ -393,8 +400,29 @@ export function resumeSyncAfterLogin(): void {
   requestSync();
 }
 
+/**
+ * Before the logout wipe: no new sync run or route download may start, and the ones already
+ * running finish first, so nothing writes to the database after it is cleared.
+ */
+export async function stopSyncWork(): Promise<void> {
+  paused = true;
+  clearRetry();
+  // A finishing run may have started a download (or the other way round), so wait for both
+  while (syncInFlight || inFlight) {
+    // Their failures are already in the Sync log and the status
+    await Promise.allSettled([syncInFlight, inFlight]);
+  }
+}
+
+/** When logout doesn't go ahead: sync carries on as before. */
+export function resumeSyncWork(): void {
+  paused = false;
+  requestSync();
+}
+
 /** Called on logout and in tests: forget timers, backoff and status. */
 export function resetSyncState(): void {
+  paused = false;
   backoffUntil = 0;
   clearRetry();
   setStatus({ running: false, failures: 0, lastError: null, errorKind: null, needsLogin: false });

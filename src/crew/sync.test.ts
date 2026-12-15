@@ -7,9 +7,11 @@ import { db, type PhotoBlob, type RouteStop } from "./db";
 import { ApiError } from "../lib/api";
 import { crewMock } from "../lib/api/crewMock";
 import { manilaToday } from "../lib/dates";
+import { logoutCrew } from "../lib/auth";
 import SyncBadge from "./SyncBadge";
 import {
   backoffDelay,
+  downloadRoute,
   getSyncStatus,
   logCheck,
   requestSync,
@@ -523,5 +525,93 @@ describe("SyncBadge", () => {
 
     await act(() => syncNow().catch(() => undefined));
     expect(await screen.findByRole("button", { name: "Mag-login ulit" })).toBeTruthy();
+  });
+});
+
+describe("logout while sync work runs", () => {
+  async function signInMock(): Promise<RouteStop> {
+    crewMock.reset();
+    const { crewId, crewCode } = await crewMock.signIn("TRUCK1", "000000");
+    await db.meta.bulkPut([
+      { key: "crewId", value: crewId },
+      { key: "crewCode", value: crewCode },
+      { key: "deviceId", value: "device-1" },
+      { key: "routeDate", value: manilaToday() },
+    ]);
+    const [row] = await crewMock.getCrewRoute(manilaToday(), true);
+    if (!row) throw new Error("mock route is empty");
+    return { ...STOP, householdId: row.household_id, routeId: row.route_id };
+  }
+
+  async function expectWiped() {
+    for (const table of db.tables) expect({ table: table.name, rows: await table.count() }).toEqual({ table: table.name, rows: 0 });
+  }
+
+  /** A promise to hold some step open, and one that says the step was reached. */
+  function hold() {
+    let release = () => {};
+    let reached = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const wasReached = new Promise<void>((r) => (reached = r));
+    return { gate, release, reached, wasReached };
+  }
+
+  it("waits for a running sync, so its last route check writes nothing after the wipe", async () => {
+    await signInMock();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    // Hold the run at its photo cleanup, the step right before refreshRouteIfNeeded
+    const step = hold();
+    const transaction = db.transaction.bind(db) as unknown as (...args: unknown[]) => Promise<unknown>;
+    vi.spyOn(db, "transaction").mockImplementation(((...args: unknown[]) => {
+      if (args[1] === db.outbox && args[2] === db.photos) {
+        step.reached();
+        return step.gate.then(() => transaction(...args));
+      }
+      return transaction(...args);
+    }) as unknown as typeof db.transaction);
+
+    const run = sync();
+    await step.wasReached;
+    const logout = logoutCrew();
+    await new Promise((r) => setTimeout(r, 20));
+    step.release();
+    await logout;
+    await run;
+
+    await expectWiped();
+  });
+
+  it("waits for a running route download, so the old route and routeDate don't come back", async () => {
+    await signInMock();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    // The server has answered, but the rows aren't saved yet
+    const step = hold();
+    const getCrewRoute = crewMock.getCrewRoute.bind(crewMock);
+    vi.spyOn(crewMock, "getCrewRoute").mockImplementation(async (date, force) => {
+      const rows = await getCrewRoute(date, force);
+      step.reached();
+      await step.gate;
+      return rows;
+    });
+
+    const download = downloadRoute();
+    await step.wasReached;
+    const logout = logoutCrew();
+    await new Promise((r) => setTimeout(r, 20));
+    step.release();
+    await logout;
+    await download;
+
+    await expectWiped();
+  });
+
+  it("a refused logout keeps sync running", async () => {
+    const stop = await signInMock();
+    const check = await logCheck(stop, "collected");
+
+    await expect(logoutCrew()).rejects.toThrow(/unsynced/);
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    requestSync();
+    await vi.waitFor(async () => expect((await db.outbox.get(check.id))?.status).toBe("synced"));
   });
 });
