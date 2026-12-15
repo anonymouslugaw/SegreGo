@@ -2,7 +2,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { z } from "zod";
 import { db } from "../crew/db";
 import type { StringKey } from "../crew/strings";
-import { resetRouteState } from "../crew/sync";
+import { resetRouteState, resetSyncState, resumeSyncAfterLogin, resumeSyncWork, stopSyncWork } from "../crew/sync";
 import { crewApi, isApiError } from "./api";
 import { BarangaySettingsSchema } from "./types";
 
@@ -30,6 +30,7 @@ export async function signInCrew(code: string, pin: string): Promise<CrewProfile
     { key: "deviceId", value: deviceId },
     { key: "settings", value: settings },
   ]);
+  resumeSyncAfterLogin();
   return { crewId, crewCode, deviceId };
 }
 
@@ -59,14 +60,24 @@ export function useUnsyncedCount(): number | undefined {
 
 // Team decision (E2 P3): logout wipes this phone's database, but never while checks are
 // still waiting to sync, because that would silently lose real refusals.
+// Running sync work is stopped first, so nothing writes after the wipe (E5 logout race).
 export async function logoutCrew(): Promise<void> {
-  const unsynced = await countUnsynced();
-  if (unsynced > 0) throw new Error(`logoutCrew: ${unsynced} unsynced checks would be lost`);
-  await crewApi.signOut();
+  await stopSyncWork();
+  try {
+    // Counted after the work stopped, so a check logged meanwhile is not missed
+    const unsynced = await countUnsynced();
+    if (unsynced > 0) throw new Error(`logoutCrew: ${unsynced} unsynced checks would be lost`);
+    await crewApi.signOut();
+  } catch (error) {
+    // No logout after all: the crew stays signed in and sync carries on
+    resumeSyncWork();
+    throw error;
+  }
   await db.transaction("rw", db.tables, async () => {
     await Promise.all(db.tables.map((table) => table.clear()));
   });
   resetRouteState();
+  resetSyncState();
 }
 
 // Team decision (E2 P2): only the two PRD §9 login strings are shown. A non-crew account

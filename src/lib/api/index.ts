@@ -11,5 +11,5 @@ export const isMockMode = import.meta.env.VITE_USE_MOCKS === "true";
 export const crewApi: CrewApi = isMockMode ? crewMock : createCrewApi();
 export const adminApi: AdminApi = isMockMode ? adminMock : createAdminApi();
 
-export type { CrewApi } from "./crew";
+export { photoPath, type CrewApi } from "./crew";
 export { ApiError, isApiError, type ApiErrorKind } from "./errors";

@@ -9,6 +9,7 @@ import { db, type OutboxCheck, type RouteStop } from "./db";
 import ReasonSheet from "./ReasonSheet";
 import { bagRule, readSettings } from "./reasons";
 import StopCard from "./StopCard";
+import SyncBadge from "./SyncBadge";
 import { t } from "./strings";
 import {
   getRouteDownload,
@@ -16,6 +17,7 @@ import {
   readForceRoute,
   readRouteDate,
   refreshRouteIfNeeded,
+  startSyncLoop,
   subscribeRouteDownload,
   toggleForceRoute,
 } from "./sync";
@@ -54,6 +56,9 @@ export default function CrewToday() {
   const download = useSyncExternalStore(subscribeRouteDownload, getRouteDownload);
   const pressTimer = useRef<number | null>(null);
   const today = manilaToday();
+
+  // Sync triggers live while the Today screen is open (ARCHITECTURE.md §8.3)
+  useEffect(() => startSyncLoop(), []);
 
   useEffect(() => {
     void refreshRouteIfNeeded();
@@ -114,8 +119,10 @@ export default function CrewToday() {
               <LogOut aria-hidden="true" size={22} />
               {t("logout")}
             </button>
-            {unsynced > 0 && <p className="mt-1 text-right font-semibold">{t("today.pending", { n: unsynced })}</p>}
           </div>
+        </div>
+        <div className="mt-2">
+          <SyncBadge />
         </div>
       </header>
 

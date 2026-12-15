@@ -35,6 +35,9 @@ export const strings = {
   "sync.receipt": "Naka-sync • {reason} • SMS naka-queue (isang beses lang)",
   "sync.error": "Hindi naipadala: {message}. Susubukan ulit.",
   "auth.relogin": "Mag-login ulit",
+  // Not in PRD §9 yet: the {message} of sync.error, never the English detail (team decision, E5 P3)
+  "sync.noSignal": "walang signal",
+  "sync.serverProblem": "may problema sa server",
   "colors.black": "itim",
   "colors.white": "puti",
   "colors.green": "berde",
