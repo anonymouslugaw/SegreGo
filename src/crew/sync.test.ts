@@ -1,8 +1,13 @@
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createElement } from "react";
+import { MemoryRouter } from "react-router-dom";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { db, type PhotoBlob, type RouteStop } from "./db";
+import { ApiError } from "../lib/api";
 import { crewMock } from "../lib/api/crewMock";
 import { manilaToday } from "../lib/dates";
+import SyncBadge from "./SyncBadge";
 import {
   backoffDelay,
   getSyncStatus,
@@ -10,6 +15,7 @@ import {
   requestSync,
   resetSyncState,
   resumeSyncAfterLogin,
+  startSyncLoop,
   sync,
   syncNow,
   undoCheck,
@@ -228,6 +234,70 @@ describe("sync", () => {
     expect(crewMock.storedChecks()).toHaveLength(1);
     expect(await db.outbox.get(check.id)).toMatchObject({ status: "synced" });
   });
+
+  it("a duplicate push is harmless: the server keeps one row and one SMS", async () => {
+    const stops = await signInMock();
+    const refused = await logCheck(stops[0]!, "refused", "HALO");
+    goOnline();
+    // The server stores the batch but its answer is lost, so the phone sends it again
+    const push = crewMock.pushChecks.bind(crewMock);
+    vi.spyOn(crewMock, "pushChecks").mockImplementationOnce(async (rows) => {
+      await push(rows);
+      throw new ApiError("network", "answer lost");
+    });
+
+    await expect(sync()).rejects.toThrow();
+    expect(await db.outbox.get(refused.id)).toMatchObject({ status: "error" });
+    // The crew presses I-sync ngayon three times in a row
+    await syncNow();
+    await syncNow();
+    await syncNow();
+
+    expect(crewMock.storedChecks()).toHaveLength(1);
+    const receipts = await crewMock.getSyncReceipts([refused.id]);
+    expect(receipts).toHaveLength(1);
+    expect(receipts[0]?.oops_id).not.toBeNull();
+    expect(await db.outbox.get(refused.id)).toMatchObject({ status: "synced" });
+  });
+
+  it("closing the app mid-sync loses nothing", async () => {
+    const stops = await signInMock();
+    for (const stop of stops.slice(0, 3)) await logCheck(stop, "collected");
+    goOnline();
+
+    // The push never answers while the app is open: it is closed while waiting
+    let closeApp = () => {};
+    const pushStarted = new Promise<void>((started) => {
+      vi.spyOn(crewMock, "pushChecks").mockImplementation(() => {
+        started();
+        return new Promise<void>((_, reject) => {
+          closeApp = () => reject(new ApiError("network", "app closed"));
+        });
+      });
+    });
+    const oldRun = sync();
+    await pushStarted;
+
+    // Reopen: fresh sync and db modules, same IndexedDB. The mocked api stays cached, so
+    // crewMock plays a server that outlives the app
+    vi.restoreAllMocks();
+    goOnline();
+    vi.resetModules();
+    const reopened = await import("./sync");
+    const { db: reopenedDb } = await import("./db");
+    try {
+      expect(await reopenedDb.outbox.where("status").equals("pending").count()).toBe(3);
+      await reopened.sync();
+      expect(crewMock.storedChecks()).toHaveLength(3);
+      expect(await reopenedDb.outbox.where("status").equals("synced").count()).toBe(3);
+    } finally {
+      // Settle the old module's run so its lock doesn't hang the tests after this one
+      closeApp();
+      await oldRun.catch(() => undefined);
+      reopened.resetSyncState();
+      reopenedDb.close();
+    }
+  });
 });
 
 describe("when to sync", () => {
@@ -247,6 +317,33 @@ describe("when to sync", () => {
   function goOnline() {
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   }
+
+  it("back online, waiting checks go up at once without a tap", async () => {
+    const stop = await signInMock();
+    const check = await logCheck(stop, "collected");
+    const stopLoop = startSyncLoop();
+    try {
+      goOnline();
+      window.dispatchEvent(new Event("online"));
+      await vi.waitFor(async () => expect((await db.outbox.get(check.id))?.status).toBe("synced"));
+    } finally {
+      stopLoop();
+    }
+  });
+
+  it("the 30 s tick sends waiting checks even if the online event was missed", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"], shouldAdvanceTime: true });
+    const stop = await signInMock();
+    const check = await logCheck(stop, "collected");
+    const stopLoop = startSyncLoop();
+    try {
+      goOnline();
+      await vi.advanceTimersByTimeAsync(30_000);
+      await vi.waitFor(async () => expect((await db.outbox.get(check.id))?.status).toBe("synced"));
+    } finally {
+      stopLoop();
+    }
+  });
 
   it("backs off 5, 10, 20, 40 s, then 60 s", () => {
     expect([1, 2, 3, 4, 5, 9].map(backoffDelay)).toEqual([5_000, 10_000, 20_000, 40_000, 60_000, 60_000]);
@@ -377,5 +474,54 @@ describe("receipts and photos", () => {
     expect(await db.outbox.get(check.id)).toMatchObject({ status: "synced", photoPath: path });
     expect(crewMock.storedChecks()[0]?.photo_path).toBe(path);
     expect(await db.photos.count()).toBe(0);
+  });
+});
+
+describe("SyncBadge", () => {
+  async function signInMock(count: number): Promise<RouteStop[]> {
+    crewMock.reset();
+    const { crewId, crewCode } = await crewMock.signIn("TRUCK1", "000000");
+    await db.meta.bulkPut([
+      { key: "crewId", value: crewId },
+      { key: "crewCode", value: crewCode },
+      { key: "deviceId", value: "device-1" },
+      { key: "routeDate", value: manilaToday() },
+    ]);
+    const rows = await crewMock.getCrewRoute(manilaToday(), true);
+    return rows.slice(0, count).map((r) => ({ ...STOP, householdId: r.household_id, routeId: r.route_id }));
+  }
+
+  function renderBadge() {
+    // createElement, not JSX: the card names this file sync.test.ts
+    render(createElement(MemoryRouter, null, createElement(SyncBadge)));
+  }
+
+  afterEach(() => cleanup());
+
+  it("counts 10 waiting offline, shows a failed sync, then counts down to Lahat naipadala na", async () => {
+    const stops = await signInMock(10);
+    for (const stop of stops) await logCheck(stop, "collected");
+    renderBadge();
+    expect(await screen.findByText("10 naghihintay ipadala")).toBeTruthy();
+
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    crewMock.failNext(1);
+    await act(() => syncNow().catch(() => undefined));
+    expect(await screen.findByText(/^Hindi naipadala:/)).toBeTruthy();
+
+    await act(() => syncNow());
+    expect(await screen.findByText("Lahat naipadala na")).toBeTruthy();
+    expect(screen.queryByText(/^Hindi naipadala:/)).toBeNull();
+  });
+
+  it("shows Mag-login ulit on an expired session", async () => {
+    const [stop] = await signInMock(1);
+    await logCheck(stop!, "refused", "HALO");
+    await crewMock.signOut();
+    renderBadge();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+
+    await act(() => syncNow().catch(() => undefined));
+    expect(await screen.findByRole("button", { name: "Mag-login ulit" })).toBeTruthy();
   });
 });

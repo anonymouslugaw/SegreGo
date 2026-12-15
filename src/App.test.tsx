@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import App from "./App";
 import { db } from "./crew/db";
@@ -173,6 +173,9 @@ describe("Logout", () => {
     });
     renderAt("/crew");
     expect(await screen.findByText("1 naghihintay ipadala")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Mag-logout" }).hasAttribute("disabled")).toBe(true);
+    // SyncBadge and the logout button each load the count, so the text can show first
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Mag-logout" }).hasAttribute("disabled")).toBe(true),
+    );
   });
 });
