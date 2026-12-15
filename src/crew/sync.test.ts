@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { db, type RouteStop } from "./db";
+import { db, type PhotoBlob, type RouteStop } from "./db";
 import { crewMock } from "../lib/api/crewMock";
 import { manilaToday } from "../lib/dates";
 import {
@@ -303,5 +303,79 @@ describe("when to sync", () => {
     resumeSyncAfterLogin();
     await vi.waitFor(async () => expect((await db.outbox.get(check.id))?.status).toBe("synced"));
     expect(getSyncStatus().needsLogin).toBe(false);
+  });
+});
+
+describe("receipts and photos", () => {
+  async function signInMock(): Promise<RouteStop[]> {
+    crewMock.reset();
+    const { crewId, crewCode } = await crewMock.signIn("TRUCK1", "000000");
+    await db.meta.bulkPut([
+      { key: "crewId", value: crewId },
+      { key: "crewCode", value: crewCode },
+      { key: "deviceId", value: "device-1" },
+      // Today's route is cached, so sync doesn't download it again
+      { key: "routeDate", value: manilaToday() },
+    ]);
+    const rows = await crewMock.getCrewRoute(manilaToday(), true);
+    return rows.slice(0, 2).map((r) => ({ ...STOP, householdId: r.household_id, routeId: r.route_id }));
+  }
+
+  async function addPhoto(checkId: string) {
+    await db.outbox.update(checkId, { hasPhoto: true });
+    const blob = new Blob(["jpeg"], { type: "image/jpeg" });
+    await db.photos.put({ checkId, blob });
+    // fake-indexeddb drops a Blob's type when it stores it (browsers keep it), so hand back the original
+    const get = (key: string) => db.table<PhotoBlob, string>("photos").get(key);
+    const withType = async (key: unknown) => {
+      const row = await get(String(key));
+      return row && key === checkId ? { checkId, blob } : row;
+    };
+    vi.spyOn(db.photos, "get").mockImplementation(withType as unknown as typeof db.photos.get);
+  }
+
+  it("logs a receipt only for checks with an SMS", async () => {
+    const [a, b] = await signInMock();
+    await logCheck(a!, "collected");
+    const refused = await logCheck(b!, "refused", "HALO");
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+
+    await sync();
+    const receipts = await db.syncLog.where("type").equals("receipt").toArray();
+    expect(receipts).toHaveLength(1);
+    expect(receipts[0]).toMatchObject({
+      checkId: refused.id,
+      message: "Naka-sync • HALO • SMS naka-queue (isang beses lang)",
+    });
+  });
+
+  it("uploads the photo before the row, so the insert carries its path", async () => {
+    const [a] = await signInMock();
+    const check = await logCheck(a!, "refused", "HALO");
+    await addPhoto(check.id);
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+
+    await sync();
+    const path = `${check.crewId}/${check.id}.jpg`;
+    expect(crewMock.storedChecks()[0]?.photo_path).toBe(path);
+    expect(await db.outbox.get(check.id)).toMatchObject({ status: "synced", photoPath: path });
+    expect(await db.photos.count()).toBe(0);
+  });
+
+  it("a photo whose upload failed is attached after the row with setCheckPhoto", async () => {
+    const [a] = await signInMock();
+    const check = await logCheck(a!, "refused", "HALO");
+    await addPhoto(check.id);
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const setCheckPhoto = vi.spyOn(crewMock, "setCheckPhoto");
+    crewMock.failNext(1); // only the first upload fails; the row still goes up without it
+
+    await sync();
+
+    const path = `${check.crewId}/${check.id}.jpg`;
+    expect(setCheckPhoto).toHaveBeenCalledWith(check.id, path);
+    expect(await db.outbox.get(check.id)).toMatchObject({ status: "synced", photoPath: path });
+    expect(crewMock.storedChecks()[0]?.photo_path).toBe(path);
+    expect(await db.photos.count()).toBe(0);
   });
 });

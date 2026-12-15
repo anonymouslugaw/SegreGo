@@ -9,6 +9,7 @@ import { db, type OutboxCheck, type RouteStop } from "./db";
 import ReasonSheet from "./ReasonSheet";
 import { bagRule, readSettings } from "./reasons";
 import StopCard from "./StopCard";
+import SyncBadge from "./SyncBadge";
 import { t } from "./strings";
 import {
   getRouteDownload,
@@ -118,8 +119,10 @@ export default function CrewToday() {
               <LogOut aria-hidden="true" size={22} />
               {t("logout")}
             </button>
-            {unsynced > 0 && <p className="mt-1 text-right font-semibold">{t("today.pending", { n: unsynced })}</p>}
           </div>
+        </div>
+        <div className="mt-2">
+          <SyncBadge />
         </div>
       </header>
 

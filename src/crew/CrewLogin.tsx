@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { Delete, LoaderCircle, X } from "lucide-react";
 import { APP_NAME } from "../config";
 import { loginErrorKey, PIN_LENGTH, signInCrew, useProfile } from "../lib/auth";
@@ -20,15 +20,23 @@ interface LoginError {
   detail: string;
 }
 
+function isRelogin(state: unknown): boolean {
+  return typeof state === "object" && state !== null && "relogin" in state && state.relogin === true;
+}
+
 export default function CrewLogin() {
   const navigate = useNavigate();
   const profile = useProfile();
-  const [code, setCode] = useState("");
+  // From the sync badge after an expired session: same truck, and the phone keeps its
+  // unsynced checks (team decision, E5 P3)
+  const relogin = isRelogin(useLocation().state);
+  const [typedCode, setCode] = useState("");
+  const code = relogin && profile ? profile.crewCode : typedCode;
   const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<LoginError | null>(null);
 
-  if (profile) return <Navigate to="/crew" replace />;
+  if (profile && !relogin) return <Navigate to="/crew" replace />;
 
   function press(digit: string) {
     setError(null);
@@ -71,6 +79,7 @@ export default function CrewLogin() {
             autoCorrect="off"
             spellCheck={false}
             required
+            readOnly={relogin}
             value={code}
             onChange={(e) => {
               setError(null);

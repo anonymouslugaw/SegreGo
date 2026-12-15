@@ -1,5 +1,5 @@
 import { manilaToday } from "../lib/dates";
-import { crewApi, isApiError } from "../lib/api";
+import { crewApi, isApiError, photoPath, type ApiErrorKind } from "../lib/api";
 import { readProfile } from "../lib/auth";
 import type { CheckInsert, ReasonCode, RouteStopRow } from "../lib/types";
 import { db, type OutboxCheck, type RouteStop } from "./db";
@@ -134,10 +134,12 @@ export interface SyncStatus {
   running: boolean;
   failures: number;
   lastError: string | null;
+  /** Kind of the last failure, so the badge can pick plain Filipino words */
+  errorKind: ApiErrorKind | null;
   needsLogin: boolean;
 }
 
-let status: SyncStatus = { running: false, failures: 0, lastError: null, needsLogin: false };
+let status: SyncStatus = { running: false, failures: 0, lastError: null, errorKind: null, needsLogin: false };
 const statusListeners = new Set<() => void>();
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 // Automatic runs wait until this time after a failure; the I-sync ngayon button does not
@@ -212,13 +214,101 @@ async function runSync(): Promise<void> {
     for (const check of taken) pushing.add(check.id);
     return taken;
   });
-  if (batch.length === 0) return;
+  if (batch.length > 0) {
+    try {
+      // Photos first, so a row that has one goes up with its photo_path in the insert
+      for (const check of batch) {
+        if (check.hasPhoto && check.photoPath === null) check.photoPath = await uploadPhoto(check);
+      }
+      await pushBatch(batch, profile.deviceId);
+    } finally {
+      // Only after the status is written: until then the row still reads "pending"
+      pushing.clear();
+    }
+    await logReceipts(batch);
+  }
+  await attachLatePhotos();
+  await db.transaction("rw", db.outbox, db.photos, async () => {
+    const done = await db.outbox.where("status").equals("synced").filter((c) => c.photoPath !== null).primaryKeys();
+    await db.photos.bulkDelete(done);
+  });
+  await refreshRouteIfNeeded();
+}
 
+function errorDetail(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Uploads a check's photo and returns its path, or null to try again next run. A photo
+ * never holds up its check (§8.3): failures are logged and the row goes up without it.
+ */
+async function uploadPhoto(check: OutboxCheck): Promise<string | null> {
+  const stored = await db.photos.get(check.id);
+  if (!stored) return null;
+  const path = photoPath(check.crewId, check.id);
   try {
-    await pushBatch(batch, profile.deviceId);
-  } finally {
-    // Only after the status is written: until then the row still reads "pending"
-    pushing.clear();
+    await crewApi.uploadPhoto(path, stored.blob);
+  } catch (error) {
+    // An earlier try already uploaded it: the same path is fine
+    if (!isApiError(error, "already_exists")) {
+      await db.syncLog.add({ at: Date.now(), type: "error", checkId: check.id, message: `photo: ${errorDetail(error)}` });
+      return null;
+    }
+  }
+  await db.outbox.update(check.id, { photoPath: path });
+  await db.syncLog.add({ at: Date.now(), type: "photo", checkId: check.id, message: path });
+  return path;
+}
+
+/** Checks that synced before their photo went up get it through set_check_photo. */
+async function attachLatePhotos(): Promise<void> {
+  const late = await db.outbox
+    .where("status")
+    .equals("synced")
+    .filter((c) => c.hasPhoto && c.photoPath === null)
+    .limit(BATCH_SIZE)
+    .toArray();
+  for (const check of late) {
+    const stored = await db.photos.get(check.id);
+    if (!stored) continue;
+    const path = photoPath(check.crewId, check.id);
+    try {
+      try {
+        await crewApi.uploadPhoto(path, stored.blob);
+      } catch (error) {
+        if (!isApiError(error, "already_exists")) throw error;
+      }
+      await crewApi.setCheckPhoto(check.id, path);
+    } catch (error) {
+      // Logged; the photo is tried again on the next run
+      await db.syncLog.add({ at: Date.now(), type: "error", checkId: check.id, message: `photo: ${errorDetail(error)}` });
+      continue;
+    }
+    await db.outbox.update(check.id, { photoPath: path });
+    await db.syncLog.add({ at: Date.now(), type: "photo", checkId: check.id, message: path });
+  }
+}
+
+/** Server receipts into the Sync log; only checks with an SMS get one (team decision, E5 P3). */
+async function logReceipts(batch: OutboxCheck[]): Promise<void> {
+  try {
+    const receipts = await crewApi.getSyncReceipts(batch.map((c) => c.id));
+    const reasons = new Map(batch.map((c) => [c.id, c.reason ?? c.result]));
+    const now = Date.now();
+    await db.syncLog.bulkAdd(
+      receipts
+        .filter((r) => r.sms_status !== null)
+        .map((r) => ({
+          at: now,
+          type: "receipt" as const,
+          checkId: r.check_id,
+          message: t("sync.receipt", { reason: reasons.get(r.check_id) ?? "" }),
+        })),
+    );
+  } catch (error) {
+    // The checks are already on the server; a missing receipt is only logged
+    await db.syncLog.add({ at: Date.now(), type: "error", message: `receipts: ${errorDetail(error)}` });
   }
 }
 
@@ -230,14 +320,14 @@ async function pushBatch(batch: OutboxCheck[], deviceId: string): Promise<void> 
     if (isApiError(error, "session_expired")) {
       // Nothing reached the server: rows stay as they were, and sync waits for a new login
       clearRetry();
-      setStatus({ needsLogin: true, lastError: detail });
+      setStatus({ needsLogin: true, lastError: detail, errorKind: "session_expired" });
       await db.syncLog.add({ at: Date.now(), type: "error", message: `${t("auth.relogin")}: ${detail}` });
       throw error;
     }
     const failures = status.failures + 1;
     const delay = backoffDelay(failures);
     backoffUntil = Date.now() + delay;
-    setStatus({ failures, lastError: detail });
+    setStatus({ failures, lastError: detail, errorKind: isApiError(error) ? error.kind : null });
     clearRetry();
     retryTimer = setTimeout(() => {
       retryTimer = null;
@@ -261,7 +351,7 @@ async function pushBatch(batch: OutboxCheck[], deviceId: string): Promise<void> 
   });
   backoffUntil = 0;
   clearRetry();
-  setStatus({ failures: 0, lastError: null });
+  setStatus({ failures: 0, lastError: null, errorKind: null });
   // More than one batch waiting: keep going instead of waiting for the next tick
   if (batch.length === BATCH_SIZE) requestSync();
 }
@@ -299,7 +389,7 @@ export function startSyncLoop(): () => void {
 export function resumeSyncAfterLogin(): void {
   backoffUntil = 0;
   clearRetry();
-  setStatus({ needsLogin: false, failures: 0, lastError: null });
+  setStatus({ needsLogin: false, failures: 0, lastError: null, errorKind: null });
   requestSync();
 }
 
@@ -307,7 +397,7 @@ export function resumeSyncAfterLogin(): void {
 export function resetSyncState(): void {
   backoffUntil = 0;
   clearRetry();
-  setStatus({ running: false, failures: 0, lastError: null, needsLogin: false });
+  setStatus({ running: false, failures: 0, lastError: null, errorKind: null, needsLogin: false });
 }
 
 export type CheckResult = OutboxCheck["result"];
