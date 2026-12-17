@@ -95,7 +95,7 @@ async function runDownload(): Promise<void> {
     setDownload({ state: "error", error });
     // Crew errors stay in the Sync log (RULES.md §8.8)
     const detail = error instanceof Error ? error.message : String(error);
-    await db.syncLog.add({ at: Date.now(), type: "error", message: `route: ${detail}` });
+    await db.syncLog.add({ at: Date.now(), type: "error", message: `route: ${detail}`, ...errorKind(error) });
     throw error;
   }
 }
@@ -258,8 +258,13 @@ async function refreshThanks(): Promise<void> {
     const count = await crewApi.getCrewThanks(THANKS_DAYS);
     await db.meta.put({ key: "thanks", value: count });
   } catch (error) {
-    await db.syncLog.add({ at: Date.now(), type: "error", message: `thanks: ${errorDetail(error)}` });
+    await db.syncLog.add({ at: Date.now(), type: "error", message: `thanks: ${errorDetail(error)}`, ...errorKind(error) });
   }
+}
+
+/** The kind for an error log entry, so the Sync log can word it in Filipino (E6 P1). */
+function errorKind(error: unknown): { kind?: ApiErrorKind } {
+  return isApiError(error) ? { kind: error.kind } : {};
 }
 
 function errorDetail(error: unknown): string {
@@ -279,7 +284,7 @@ async function uploadPhoto(check: OutboxCheck): Promise<string | null> {
   } catch (error) {
     // An earlier try already uploaded it: the same path is fine
     if (!isApiError(error, "already_exists")) {
-      await db.syncLog.add({ at: Date.now(), type: "error", checkId: check.id, message: `photo: ${errorDetail(error)}` });
+      await db.syncLog.add({ at: Date.now(), type: "error", checkId: check.id, message: `photo: ${errorDetail(error)}`, ...errorKind(error) });
       return null;
     }
   }
@@ -309,7 +314,7 @@ async function attachLatePhotos(): Promise<void> {
       await crewApi.setCheckPhoto(check.id, path);
     } catch (error) {
       // Logged; the photo is tried again on the next run
-      await db.syncLog.add({ at: Date.now(), type: "error", checkId: check.id, message: `photo: ${errorDetail(error)}` });
+      await db.syncLog.add({ at: Date.now(), type: "error", checkId: check.id, message: `photo: ${errorDetail(error)}`, ...errorKind(error) });
       continue;
     }
     await db.outbox.update(check.id, { photoPath: path });
@@ -335,7 +340,7 @@ async function logReceipts(batch: OutboxCheck[]): Promise<void> {
     );
   } catch (error) {
     // The checks are already on the server; a missing receipt is only logged
-    await db.syncLog.add({ at: Date.now(), type: "error", message: `receipts: ${errorDetail(error)}` });
+    await db.syncLog.add({ at: Date.now(), type: "error", message: `receipts: ${errorDetail(error)}`, ...errorKind(error) });
   }
 }
 
@@ -348,7 +353,7 @@ async function pushBatch(batch: OutboxCheck[], deviceId: string): Promise<void> 
       // Nothing reached the server: rows stay as they were, and sync waits for a new login
       clearRetry();
       setStatus({ needsLogin: true, lastError: detail, errorKind: "session_expired" });
-      await db.syncLog.add({ at: Date.now(), type: "error", message: `${t("auth.relogin")}: ${detail}` });
+      await db.syncLog.add({ at: Date.now(), type: "error", message: `${t("auth.relogin")}: ${detail}`, kind: "session_expired" });
       throw error;
     }
     const failures = status.failures + 1;
@@ -364,7 +369,7 @@ async function pushBatch(batch: OutboxCheck[], deviceId: string): Promise<void> 
       for (const check of batch) {
         await db.outbox.update(check.id, { status: "error", attempts: check.attempts + 1, lastError: detail });
       }
-      await db.syncLog.add({ at: Date.now(), type: "error", message: `sync: ${detail}` });
+      await db.syncLog.add({ at: Date.now(), type: "error", message: `sync: ${detail}`, ...errorKind(error) });
     });
     throw error;
   }

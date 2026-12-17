@@ -62,7 +62,8 @@ describe("App routes", () => {
   it("renders the sync log route for a signed-in crew", async () => {
     await signInCrew("TRUCK1", "000000");
     renderAt("/crew/sync");
-    expect(await screen.findByRole("heading", { name: "Sync log (placeholder)" })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "Bumalik" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "I-sync ngayon" })).toBeTruthy();
   });
 
   it("loads admin routes lazily", async () => {
