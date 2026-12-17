@@ -606,13 +606,13 @@ Because the phone inserts with `ON CONFLICT (id) DO NOTHING`, a re-synced check 
 
 ### 5.4 Inbound SMS handling
 
-Keyword = first word of the message, upper-cased, letters only. Accepted: `AYOS`, `MALI`, `SALAMAT`, `SCORE`, `STOP`, `START`. Anything else gets the help SMS at most once per household per day.
+Keyword = first whitespace-separated word of the message (spaces, tabs or line breaks), upper-cased, letters only. If an accepted AYOS arrives after the tag's pass date, the reply names the route's next pass and the tag moves to it. Accepted: `AYOS`, `MALI`, `SALAMAT`, `SCORE`, `STOP`, `START`. Anything else gets the help SMS at most once per household per day.
 
 ```sql
 create or replace function handle_inbound(p_inbound_id uuid) returns text
 language plpgsql security definer set search_path = public as $$
 declare m sms_inbound%rowtype; h households%rowtype; s settings%rowtype; o oops%rowtype;
-        v_kw text; v_result text; v_used int; v_month_start timestamptz; v_crew uuid;
+        v_kw text; v_result text; v_used int; v_month_start timestamptz; v_crew uuid; v_day date;
 begin
   select * into m from sms_inbound where id = p_inbound_id for update;
   if m.id is null then return 'not_found'; end if;
@@ -625,7 +625,7 @@ begin
   end if;
   select * into s from settings where barangay_id = h.barangay_id;
 
-  v_kw := regexp_replace(upper(split_part(trim(m.body), ' ', 1)), '[^A-Z]', '', 'g');
+  v_kw := regexp_replace(upper(coalesce(substring(m.body from '\S+'), '')), '[^A-Z]', '', 'g');
   select * into o from oops
    where household_id = h.id and status in ('awaiting_reply', 'recheck_due', 'disputed')
    order by created_at desc limit 1;
@@ -637,15 +637,22 @@ begin
     elsif o.status <> 'awaiting_reply' then
       v_result := 'ayos_duplicate';
     else
+      -- The tag's pass can be over (the crew skipped the house); then name the route's next one, as
+      -- apply_dispute_decision does. An accepted AYOS also moves the tag to that day, so the re-check
+      -- and expire_stale_oops follow what the text promised.
+      v_day := o.next_pass_date;
+      if v_day < manila_today() then
+        select next_pass_date(c.route_id, manila_today()) into v_day from checks c where c.id = o.check_id;
+      end if;
       v_month_start := date_trunc('month', now() at time zone 'Asia/Manila') at time zone 'Asia/Manila';
       select count(*) into v_used from oops where household_id = h.id and ayos_at >= v_month_start;
       if v_used >= s.second_chances_per_month then
         v_result := 'ayos_denied';
-        perform enqueue_sms(h.id, 'ayos_denied', jsonb_build_object('day_date', o.next_pass_date), 'ayos_denied:' || o.id);
+        perform enqueue_sms(h.id, 'ayos_denied', jsonb_build_object('day_date', v_day), 'ayos_denied:' || o.id);
       else
-        update oops set status = 'recheck_due', ayos_at = now() where id = o.id;
+        update oops set status = 'recheck_due', ayos_at = now(), next_pass_date = v_day where id = o.id;
         v_result := 'ayos_accepted';
-        perform enqueue_sms(h.id, 'ayos_ack', jsonb_build_object('day_date', o.next_pass_date), 'ayos_ack:' || o.id);
+        perform enqueue_sms(h.id, 'ayos_ack', jsonb_build_object('day_date', v_day), 'ayos_ack:' || o.id);
       end if;
     end if;
 
@@ -1248,7 +1255,7 @@ All three are deployed with JWT verification off (`"verify_jwt": false` in `supa
 - Read the raw body as text first.
 - Verify `X-Signature` = hex HMAC-SHA256 of `rawBody + X-Timestamp` with `SMSGATE_WEBHOOK_SIGNING_KEY`, compared in constant time. On mismatch return 401. If `X-Timestamp` parses as Unix seconds and is more than 300 seconds old, return 401. (Confirm the encoding against the gateway's webhook docs the first time you test; if real requests fail verification, log the received header and compare.)
 - Parse `{ event, payload }`:
-  - `sms:received` → `normalizePhone(payload.sender)`; insert into `sms_inbound (gateway_message_id = payload.messageId, from_phone, body = payload.message, received_at = payload.receivedAt ?? now())` with `on conflict (gateway_message_id) do nothing`; then select its id and call `rpc handle_inbound(id)` (safe to repeat).
+  - `sms:received` → `normalizePhone(payload.sender)`; insert into `sms_inbound (gateway_message_id = payload.messageId, from_phone, body = payload.message, received_at = payload.receivedAt ?? now())` with `on conflict (gateway_message_id) do nothing`; then select its id and call `rpc handle_inbound(id)` (safe to repeat). A sender that isn't a PH mobile number is stored as sent (trimmed) and marked `unknown_sender`.
   - `sms:sent` → `update sms_outbox set status = 'sent' where gateway_message_id = payload.messageId and status in ('sending', 'sent_to_gateway')`.
   - `sms:delivered` → `update ... set status = 'delivered', delivered_at = now() where gateway_message_id = payload.messageId and status <> 'failed'`.
   - `sms:failed` → `update ... set status = 'failed', last_error = payload.reason where gateway_message_id = payload.messageId`.

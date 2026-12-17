@@ -230,4 +230,186 @@ begin
   if v_n <> 0 then raise exception 'FAIL: % new app_errors rows, first: %', v_n, (select context from app_errors order by id desc limit 1); end if;
 end $$;
 
+-- ---------------------------------------------------------------------------------------------
+-- Part B (J6): resident replies, calling handle_inbound the way sms-webhook does
+-- ---------------------------------------------------------------------------------------------
+-- Call it in its own statement: a query in the same statement still sees the data from before it ran.
+-- Stores a reply from a household's own number (safe to repeat with the same p_mid, like a webhook retry)
+-- and handles it. Returns handle_inbound's result.
+create function pg_temp.reply(p_label text, p_body text, p_mid text default null) returns text
+language plpgsql as $$
+declare v_mid text := 'smoke:' || coalesce(p_mid, gen_random_uuid()::text); v_id uuid;
+begin
+  insert into sms_inbound (gateway_message_id, from_phone, body, received_at)
+  select v_mid, phone, p_body, now() from households where label = p_label
+  on conflict (gateway_message_id) do nothing;
+  select id into v_id from sms_inbound where gateway_message_id = v_mid;
+  return handle_inbound(v_id);
+end $$;
+
+-- SMS of one kind queued for a household in this run (rows made in this transaction all have created_at = now())
+create function pg_temp.queued(p_label text, p_kind sms_kind) returns int language sql as $$
+  select count(*)::int from sms_outbox o join households h on h.id = o.household_id
+   where h.label = p_label and o.kind = p_kind and o.created_at = now() $$;
+
+create function pg_temp.body(p_dedupe text) returns text language sql as $$
+  select body from sms_outbox where dedupe_key = p_dedupe $$;
+
+do $$
+declare
+  v_h uuid; v_brgy uuid; v_route uuid; v_crew uuid; v_today date := manila_today(); v_next date; v_past date;
+  v_errors int; v_n int; v_res text; v_in uuid; v_kind sms_kind; a uuid; t1 uuid; t2 uuid; t3 uuid; d disputes%rowtype; r record;
+begin
+  -- Setup: P2-014 (a team phone) with no open tag, no AYOS this month, texts on, today's help not sent yet.
+  -- Part A ran first in this transaction, so its tags are cleared here too. No number or SMS body from
+  -- sms_inbound is ever printed.
+  select h.id, h.barangay_id into v_h, v_brgy from households h where label = 'P2-014';
+  select ro.id, ro.crew_id into v_route, v_crew from routes ro join profiles p on p.crew_id = ro.crew_id
+    join auth.users u on u.id = p.user_id where u.email = 'truck1@crew.example.com';
+  if num_nulls(v_h, v_route) > 0 or (select phone from households where id = v_h) is null then raise exception 'FAIL: B setup, seed data is missing'; end if;
+  update households set language = 'fil', sms_opt_out = false, scoreboard_opt_in = false, consent_at = coalesce(consent_at, now()) where id = v_h;
+  update settings set second_chances_per_month = 1, dispute_hours = 48 where barangay_id = v_brgy;
+  update oops set status = 'expired' where household_id = v_h and status in ('awaiting_reply', 'recheck_due', 'disputed');
+  update oops set ayos_at = null where household_id = v_h;
+  delete from sms_outbox where dedupe_key = 'help:' || v_h || ':' || v_today;
+  select count(*) into v_errors from app_errors;
+  v_next := next_pass_date(v_route, v_today);
+
+  -- B1. A number that belongs to no household: stored, marked unknown_sender, no reply
+  insert into sms_inbound (gateway_message_id, from_phone, body, received_at)
+  values ('smoke:unknown', '+639000000000', 'AYOS', now()) returning id into v_in;
+  select count(*) into v_n from sms_outbox where created_at = now();
+  v_res := handle_inbound(v_in);
+  if v_res <> 'unknown_sender' or (select household_id from sms_inbound where id = v_in) is not null
+     or (select handled_at from sms_inbound where id = v_in) is null then raise exception 'FAIL: B1 unknown sender gave %', v_res; end if;
+  if (select count(*) from sms_outbox where created_at = now()) <> v_n then raise exception 'FAIL: B1 an unknown sender got a reply'; end if;
+
+  -- B2. hello gives help once; another unknown text, an empty text, or AYOS / MALI with no open tag the same day give nothing more
+  v_res := pg_temp.reply('P2-014', 'hello');
+  if v_res <> 'unknown_keyword' or pg_temp.queued('P2-014', 'help') <> 1 then raise exception 'FAIL: B2 hello gave %, % help', v_res, pg_temp.queued('P2-014', 'help'); end if;
+  if pg_temp.body('help:' || v_h || ':' || v_today) <> 'Brgy Maliwanag: Mga reply: AYOS (naayos na), MALI (mali ang tala), SALAMAT (pasalamat sa crew), SCORE (lingguhang score), STOP (huminto).' then
+    raise exception 'FAIL: B2 help text is wrong'; end if;
+  for r in select * from (values ('Kumusta po', 'unknown_keyword'), ('', 'unknown_keyword'), ('ayos', 'ayos_no_open_tag'), ('MALI po', 'mali_no_open_tag')) as t(body, want) loop
+    v_res := pg_temp.reply('P2-014', r.body);
+    if v_res <> r.want then raise exception 'FAIL: B2 % gave %', r.want, v_res; end if;
+  end loop;
+  if pg_temp.queued('P2-014', 'help') <> 1 then raise exception 'FAIL: B2 % help SMS in one day', pg_temp.queued('P2-014', 'help'); end if;
+  if (select count(*) from sms_inbound where household_id = v_h and gateway_message_id like 'smoke:%' and keyword is null) <> 1 then
+    raise exception 'FAIL: B2 an empty text must be stored with no keyword'; end if;
+
+  -- B3. Refused today, "ayos po" gives ayos_ack naming the next pass and the tag becomes recheck_due.
+  --     The same webhook delivered twice is one row and one reply. AYOS again changes nothing.
+  a := pg_temp.crew_check('P2-014', now(), 'HALO');
+  select id into t1 from oops where check_id = a;
+  if pg_temp.reply('P2-014', 'ayos po', 'b3') <> 'ayos_accepted' or pg_temp.reply('P2-014', 'ayos po', 'b3') <> 'ayos_accepted' then
+    raise exception 'FAIL: B3 ayos po was not accepted'; end if;
+  if (select status from oops where id = t1) <> 'recheck_due' or (select ayos_at from oops where id = t1) is null then raise exception 'FAIL: B3 tag is not recheck_due'; end if;
+  if pg_temp.body('ayos_ack:' || t1) is distinct from 'Brgy Maliwanag: Salamat! Naitala ang AYOS ninyo. Babalikan at titingnan ulit ang basura sa ' || day_name(v_next, 'fil') || '.' then
+    raise exception 'FAIL: B3 ayos_ack: %', pg_temp.body('ayos_ack:' || t1); end if;
+  if (select count(*) from sms_inbound where gateway_message_id = 'smoke:b3') <> 1 or pg_temp.queued('P2-014', 'ayos_ack') <> 1 then
+    raise exception 'FAIL: B3 the same webhook twice left % rows, % replies', (select count(*) from sms_inbound where gateway_message_id = 'smoke:b3'), pg_temp.queued('P2-014', 'ayos_ack'); end if;
+  select * into r from sms_inbound where gateway_message_id = 'smoke:b3';
+  if r.keyword is distinct from 'AYOS' or r.household_id is distinct from v_h or r.barangay_id is distinct from v_brgy then raise exception 'FAIL: B3 inbound row not filled in'; end if;
+  if pg_temp.reply('P2-014', 'Ayos!') <> 'ayos_duplicate' or pg_temp.queued('P2-014', 'ayos_ack') + pg_temp.queued('P2-014', 'ayos_denied') <> 1 then
+    raise exception 'FAIL: B3 AYOS while recheck_due must change nothing'; end if;
+
+  -- B4. MALI gives mali_ack and a pending dispute due in 48 hours. A second MALI, AYOS while disputed,
+  --     and MALI after the decision all change nothing.
+  if pg_temp.reply('P2-014', 'mali.') <> 'dispute_opened' then raise exception 'FAIL: B4 MALI did not open a dispute'; end if;
+  select * into d from disputes where oops_id = t1;
+  if (select status from oops where id = t1) <> 'disputed' or d.status is distinct from 'pending' or d.due_at <> now() + interval '48 hours' then
+    raise exception 'FAIL: B4 dispute %, due %', d.status, d.due_at - now(); end if;
+  if pg_temp.body('mali_ack:' || t1) is distinct from 'Brgy Maliwanag: Natanggap ang MALI ninyo. Susuriin ito ng barangay sa loob ng 48 oras at ite-text namin ang desisyon.' then
+    raise exception 'FAIL: B4 mali_ack: %', pg_temp.body('mali_ack:' || t1); end if;
+  if pg_temp.reply('P2-014', 'MALI') <> 'mali_duplicate' or pg_temp.reply('P2-014', 'AYOS') <> 'ayos_duplicate' then raise exception 'FAIL: B4 repeat replies were acted on'; end if;
+  perform apply_dispute_decision(d.id, 'upheld', null, false, null);
+  if (select status from oops where id = t1) <> 'recheck_due' then raise exception 'FAIL: B4 upheld must return the tag to recheck_due'; end if;
+  if pg_temp.reply('P2-014', 'Mali po') <> 'mali_duplicate' then raise exception 'FAIL: B4 MALI after the decision was acted on'; end if;
+  if (select count(*) from disputes where oops_id = t1) <> 1 or pg_temp.queued('P2-014', 'mali_ack') <> 1 or pg_temp.queued('P2-014', 'ayos_ack') <> 1 then
+    raise exception 'FAIL: B4 repeat replies queued SMS or disputes'; end if;
+
+  -- B5. The re-check passes; a new refusal; AYOS on the new tag the same month gets ayos_denied and the tag stays
+  update oops set status = 'resolved', resolved_at = now() where id = t1;
+  a := pg_temp.crew_check('P2-014', now(), 'KULAY');
+  select id into t2 from oops where check_id = a;
+  v_res := pg_temp.reply('P2-014', 'AYOS po');
+  if v_res <> 'ayos_denied' or (select status from oops where id = t2) <> 'awaiting_reply' then
+    raise exception 'FAIL: B5 the second AYOS this month was not denied'; end if;
+  if pg_temp.body('ayos_denied:' || t2) is distinct from 'Brgy Maliwanag: Nagamit na ang second chance ninyo ngayong buwan. Kukunin ang basura sa susunod na regular na kolekta, ' || day_name(v_next, 'fil') || '.' then
+    raise exception 'FAIL: B5 ayos_denied: %', pg_temp.body('ayos_denied:' || t2); end if;
+
+  -- B6. Late AYOS (the crew skipped the house, the tag's pass is over), split by a line break: the reply
+  --     names the route's next pass and the tag moves there, so the nightly expiry keeps it.
+  update settings set second_chances_per_month = 2 where barangay_id = v_brgy;
+  select d0::date into v_past from generate_series(v_today - 6, v_today - 1, interval '1 day') d0
+   where extract(isodow from d0) <> extract(isodow from v_next) limit 1;
+  update oops set next_pass_date = v_past where id = t2;
+  v_res := pg_temp.reply('P2-014', E'AYOS\npo');
+  if v_res <> 'ayos_accepted' or (select next_pass_date from oops where id = t2) <> v_next then
+    raise exception 'FAIL: B6 late AYOS gave tag date %', (select next_pass_date from oops where id = t2); end if;
+  if pg_temp.body('ayos_ack:' || t2) is distinct from 'Brgy Maliwanag: Salamat! Naitala ang AYOS ninyo. Babalikan at titingnan ulit ang basura sa ' || day_name(v_next, 'fil') || '.' then
+    raise exception 'FAIL: B6 late ayos_ack names the wrong day'; end if;
+  perform expire_stale_oops();
+  if (select status from oops where id = t2) <> 'recheck_due' then raise exception 'FAIL: B6 the late AYOS tag expired'; end if;
+  update settings set second_chances_per_month = 1 where barangay_id = v_brgy;
+
+  -- B7. SALAMAT thanks the crew that checked last, once per text, with no reply
+  select count(*) into v_n from sms_outbox where household_id = v_h and created_at = now();
+  if pg_temp.reply('P2-014', 'Salamat po!', 'b7') <> 'thanks_recorded' or pg_temp.reply('P2-014', 'Salamat po!', 'b7') <> 'thanks_recorded' then
+    raise exception 'FAIL: B7 SALAMAT was not recorded'; end if;
+  if (select count(*) from thanks t join sms_inbound i on i.id = t.inbound_id where i.gateway_message_id = 'smoke:b7' and t.crew_id = v_crew) <> 1 then
+    raise exception 'FAIL: B7 SALAMAT did not thank TRUCK1 exactly once'; end if;
+  if (select count(*) from sms_outbox where household_id = v_h and created_at = now()) <> v_n then raise exception 'FAIL: B7 SALAMAT got a reply'; end if;
+
+  -- B8. SCORE sets the opt-in and gives score_ack. STOP gives stop_ack and turns texts and the scoreboard off;
+  --     after it nothing is sent (a new refusal, a MALI), until START gives start_ack and texts flow again.
+  v_res := pg_temp.reply('P2-014', 'score');
+  if v_res <> 'score_opt_in' or not (select scoreboard_opt_in from households where id = v_h) or pg_temp.queued('P2-014', 'score_ack') <> 1 then
+    raise exception 'FAIL: B8 SCORE'; end if;
+  if (select body from sms_outbox where household_id = v_h and kind = 'score_ack' and created_at = now()) <> 'Brgy Maliwanag: Salamat! Ite-text namin ang score ng purok ninyo tuwing Linggo ng gabi. Reply STOP para huminto.' then
+    raise exception 'FAIL: B8 score_ack text is wrong'; end if;
+  if pg_temp.reply('P2-014', 'Stop.') <> 'opted_out' or pg_temp.queued('P2-014', 'stop_ack') <> 1 then raise exception 'FAIL: B8 STOP'; end if;
+  select * into r from households where id = v_h;
+  if not r.sms_opt_out or r.scoreboard_opt_in then raise exception 'FAIL: B8 STOP left texts or the scoreboard on'; end if;
+  if (select body from sms_outbox where household_id = v_h and kind = 'stop_ack' and created_at = now()) <> 'Brgy Maliwanag: Hindi na kayo makakatanggap ng text mula sa amin. Reply START para bumalik.' then
+    raise exception 'FAIL: B8 stop_ack text is wrong'; end if;
+  update oops set status = 'resolved', resolved_at = now() where id = t2;
+  select count(*) into v_n from sms_outbox where household_id = v_h and created_at = now();
+  a := pg_temp.crew_check('P2-014', now(), 'BENTA');
+  select id into t3 from oops where check_id = a;
+  v_res := pg_temp.reply('P2-014', 'MALI');
+  if t3 is null or v_res <> 'dispute_opened' then raise exception 'FAIL: B8 refusal or MALI while opted out did not save'; end if;
+  if (select count(*) from sms_outbox where household_id = v_h and created_at = now()) <> v_n then raise exception 'FAIL: B8 an SMS was queued after STOP'; end if;
+  v_res := pg_temp.reply('P2-014', E'\t Start ');
+  if v_res <> 'opted_in' or (select sms_opt_out from households where id = v_h) or pg_temp.queued('P2-014', 'start_ack') <> 1 then
+    raise exception 'FAIL: B8 START'; end if;
+  if (select body from sms_outbox where household_id = v_h and kind = 'start_ack' and created_at = now()) <> 'Brgy Maliwanag: Naka-on na ulit ang mga text. Reply STOP anumang oras para huminto.' then
+    raise exception 'FAIL: B8 start_ack text is wrong'; end if;
+  update oops set status = 'expired' where id = t3;
+  a := pg_temp.crew_check('P2-014', now(), 'HALO');
+  if (select count(*) from sms_outbox where dedupe_key = 'oops:' || a) <> 1 then raise exception 'FAIL: B8 texts did not come back after START'; end if;
+
+  -- B9. Quiet hours: every reply kind above may go out at night, the oops text may not. claim_outbox decides
+  --     by the real clock, so this checks its list, then claims (rolled back) and checks what was picked up.
+  foreach v_kind in array array['ayos_ack', 'ayos_denied', 'mali_ack', 'help', 'stop_ack', 'start_ack', 'score_ack']::sms_kind[] loop
+    if pg_temp.queued('P2-014', v_kind) = 0 then raise exception 'FAIL: B9 Part B queued no %', v_kind; end if;
+    if position('''' || v_kind || '''' in pg_get_functiondef('claim_outbox(int,boolean)'::regprocedure)) = 0 then
+      raise exception 'FAIL: B9 % is not allowed out during quiet hours', v_kind; end if;
+  end loop;
+  if position('''oops''' in pg_get_functiondef('claim_outbox(int,boolean)'::regprocedure)) > 0 then raise exception 'FAIL: B9 oops may go out during quiet hours'; end if;
+  perform claim_outbox(100000, false);
+  if exists (select 1 from sms_outbox where household_id = v_h and created_at = now() and status = 'queued'
+               and kind in ('ayos_ack', 'ayos_denied', 'mali_ack', 'help', 'stop_ack', 'start_ack', 'score_ack')) then
+    raise exception 'FAIL: B9 a reply was held back'; end if;
+  if (select status from sms_outbox where dedupe_key = 'oops:' || a)
+     <> (case when extract(hour from now() at time zone 'Asia/Manila') between 7 and 20 then 'sending' else 'queued' end)::sms_status then
+    raise exception 'FAIL: B9 the oops text was claimed at the wrong hour'; end if;
+
+  -- B10. Signed-in users can't call handle_inbound, and nothing went to app_errors
+  if has_function_privilege('anon', 'handle_inbound(uuid)', 'execute') or has_function_privilege('authenticated', 'handle_inbound(uuid)', 'execute') then
+    raise exception 'FAIL: B10 signed-in users can call handle_inbound'; end if;
+  select count(*) - v_errors into v_n from app_errors;
+  if v_n <> 0 then raise exception 'FAIL: B10 % new app_errors rows, first: %', v_n, (select context from app_errors order by id desc limit 1); end if;
+end $$;
+
 rollback;
