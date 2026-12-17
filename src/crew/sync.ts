@@ -199,12 +199,22 @@ export function sync(): Promise<void> {
   if (!syncInFlight) {
     if (paused) return Promise.resolve();
     setStatus({ running: true });
-    syncInFlight = runSync().finally(() => {
+    // Pruned after every run, failed ones too: a failing run is what adds error entries
+    syncInFlight = runSync().finally(pruneSyncLog).finally(() => {
       syncInFlight = null;
       setStatus({ running: false });
     });
   }
   return syncInFlight;
+}
+
+/** The Sync log keeps this many entries (E6), so the table and its screen stay small on cheap phones. */
+export const SYNC_LOG_KEEP = 200;
+
+/** Deletes all but the newest SYNC_LOG_KEEP Sync log entries (primary key order = write order). */
+export async function pruneSyncLog(): Promise<void> {
+  const old = await db.syncLog.reverse().offset(SYNC_LOG_KEEP).primaryKeys();
+  if (old.length > 0) await db.syncLog.bulkDelete(old);
 }
 
 async function runSync(): Promise<void> {

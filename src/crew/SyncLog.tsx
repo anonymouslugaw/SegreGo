@@ -16,13 +16,10 @@ import type { ReasonCode } from "../lib/types";
 import { db, type SyncLogEntry } from "./db";
 import { REASONS } from "./reasons";
 import { t } from "./strings";
-import { getSyncStatus, startSyncLoop, subscribeSyncStatus, syncNow } from "./sync";
+import { getSyncStatus, startSyncLoop, subscribeSyncStatus, SYNC_LOG_KEEP, syncNow } from "./sync";
 
 // Sync log screen (ARCHITECTURE.md §8.5): newest first, every queued, synced, photo, receipt
 // and error entry, with I-sync ngayon at the top. Errors stay here (PRD §9, RULES.md §8.8).
-
-// Screens on cheap phones only ever show this many; E6 P2 prunes the table to the same size
-const SHOWN = 200;
 
 const BUTTON =
   "flex min-h-14 items-center gap-2 rounded-xl px-4 font-semibold " +
@@ -36,7 +33,8 @@ export interface LogRow {
 }
 
 /** The newest entries, each joined to its check and stop so a row can name the house. */
-export async function readLogRows(limit: number = SHOWN): Promise<LogRow[]> {
+// Same limit as the pruning, so entries added between two syncs never make the list longer
+export async function readLogRows(limit: number = SYNC_LOG_KEEP): Promise<LogRow[]> {
   // Primary key order, so entries written in the same millisecond keep their order
   const entries = await db.syncLog.reverse().limit(limit).toArray();
   const checkIds = [...new Set(entries.flatMap((e) => (e.checkId ? [e.checkId] : [])))];
@@ -154,7 +152,8 @@ export default function SyncLog() {
 
   return (
     <main className="mx-auto min-h-screen max-w-lg bg-white text-lg text-gray-900">
-      <header className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b-2 border-gray-200 bg-white px-4 py-3">
+      {/* Wraps on 320 px phones, where the two 18 px buttons don't fit side by side */}
+      <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 border-b-2 border-gray-200 bg-white px-4 py-3">
         <Link to="/crew" className={`${BUTTON} border-2 border-gray-500`}>
           <ArrowLeft aria-hidden="true" size={22} />
           {t("back")}

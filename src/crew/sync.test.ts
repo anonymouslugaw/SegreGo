@@ -14,12 +14,14 @@ import {
   downloadRoute,
   getSyncStatus,
   logCheck,
+  pruneSyncLog,
   readThanks,
   requestSync,
   resetSyncState,
   resumeSyncAfterLogin,
   startSyncLoop,
   sync,
+  SYNC_LOG_KEEP,
   syncNow,
   undoCheck,
 } from "./sync";
@@ -667,5 +669,43 @@ describe("logout while sync work runs", () => {
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
     requestSync();
     await vi.waitFor(async () => expect((await db.outbox.get(check.id))?.status).toBe("synced"));
+  });
+});
+
+describe("Sync log pruning (E6)", () => {
+  async function addEntries(count: number) {
+    await db.syncLog.bulkAdd(
+      Array.from({ length: count }, (_, i) => ({ at: i, type: "queued" as const, message: `entry ${i}` })),
+    );
+  }
+
+  it("keeps only the newest 200 entries, in order", async () => {
+    await addEntries(250);
+    await pruneSyncLog();
+    const left = await db.syncLog.toArray();
+    expect(left).toHaveLength(SYNC_LOG_KEEP);
+    expect(left[0]?.message).toBe("entry 50");
+    expect(left.at(-1)?.message).toBe("entry 249");
+  });
+
+  it("leaves a short log alone", async () => {
+    await addEntries(3);
+    await pruneSyncLog();
+    expect(await db.syncLog.count()).toBe(3);
+  });
+
+  it("prunes after a sync run, also when the push fails", async () => {
+    crewMock.reset();
+    await crewMock.signIn("TRUCK1", "000000");
+    await signIn();
+    await logCheck(STOP, "collected");
+    await addEntries(250);
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    crewMock.failNext(1);
+
+    await expect(sync()).rejects.toThrow();
+    expect(await db.syncLog.count()).toBe(SYNC_LOG_KEEP);
+    // The failure that run just logged is among the entries kept
+    expect((await db.syncLog.reverse().first())?.type).toBe("error");
   });
 });
