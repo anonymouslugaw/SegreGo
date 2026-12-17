@@ -346,7 +346,7 @@ Every card's checklist must be ticked before its pull request is merged. Every c
   - [ ] `MALI` gives `mali_ack` and a pending dispute due in 48 hours; a second `MALI` changes nothing
   - [ ] `hello` gives `help` once; a second unknown text the same day gives nothing
   - [ ] `STOP` gives `stop_ack` and nothing more is sent until `START` (which gives `start_ack`); `SCORE` sets the opt-in and gives `score_ack`
-  - [ ] Replaying the same signed webhook request twice (save one real request and resend it with curl) leaves one `sms_inbound` row and one reply
+  - [ ] Sending the same signed webhook request twice (a script signs one request and sends it twice; an old timestamp gets 401) leaves one `sms_inbound` row and one reply
   - [ ] Smoke test part B (the above in SQL, calling `handle_inbound` directly) passes
 - **Starter prompt:**
   > Read RULES.md and task card J6 in BUILD_PLAN.md §6, and work through its phases one at a time, stopping at each save point. Then read PRD.md §6.2–§6.9 and §7.1, then ARCHITECTURE.md §5.4, §9.2 (`sms:received`) and §9.4. Create `0008_inbound.sql` with `handle_inbound`, add the `sms:received` branch to `sms-webhook`, and add part B to `supabase/tests/loop_smoke.sql` covering every case in BUILD_PLAN.md task J6.
