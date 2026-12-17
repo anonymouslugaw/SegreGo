@@ -341,13 +341,13 @@ Every card's checklist must be ticked before its pull request is merged. Every c
   2. **P2 · Webhook branch** (45 min): `sms:received` branch in `sms-webhook`. *Check:* Read against ARCHITECTURE.md §9.2. *Save:* `feat(j6): p2 received webhook`
   3. **P3 · Test and deploy** (1.25 h): Part B of the smoke test; dry run; you run `supabase db push --remote` and deploy `sms-webhook`; real-phone checks. *Check:* Every J6 box below ticked. *Save:* `test(j6): p3 smoke test part B`
 - **Done when:**
-  - [ ] Replying `ayos po` from the team phone gives an `ayos_ack` SMS and the tag becomes `recheck_due`
-  - [ ] A second accepted AYOS in the same month (on a new tag) gets `ayos_denied`
-  - [ ] `MALI` gives `mali_ack` and a pending dispute due in 48 hours; a second `MALI` changes nothing
-  - [ ] `hello` gives `help` once; a second unknown text the same day gives nothing
-  - [ ] `STOP` gives `stop_ack` and nothing more is sent until `START` (which gives `start_ack`); `SCORE` sets the opt-in and gives `score_ack`
-  - [ ] Sending the same signed webhook request twice (a script signs one request and sends it twice; an old timestamp gets 401) leaves one `sms_inbound` row and one reply
-  - [ ] Smoke test part B (the above in SQL, calling `handle_inbound` directly) passes
+  - [x] Replying `ayos po` from the team phone gives an `ayos_ack` SMS and the tag becomes `recheck_due`
+  - [x] A second accepted AYOS in the same month (on a new tag) gets `ayos_denied`
+  - [x] `MALI` gives `mali_ack` and a pending dispute due in 48 hours; a second `MALI` changes nothing
+  - [x] `hello` gives `help` once; a second unknown text the same day gives nothing
+  - [x] `STOP` gives `stop_ack` and nothing more is sent until `START` (which gives `start_ack`); `SCORE` sets the opt-in and gives `score_ack`
+  - [x] Sending the same signed webhook request twice (a script signs one request and sends it twice; an old timestamp gets 401) leaves one `sms_inbound` row and one reply
+  - [x] Smoke test part B (the above in SQL, calling `handle_inbound` directly) passes
 - **Starter prompt:**
   > Read RULES.md and task card J6 in BUILD_PLAN.md §6, and work through its phases one at a time, stopping at each save point. Then read PRD.md §6.2–§6.9 and §7.1, then ARCHITECTURE.md §5.4, §9.2 (`sms:received`) and §9.4. Create `0008_inbound.sql` with `handle_inbound`, add the `sms:received` branch to `sms-webhook`, and add part B to `supabase/tests/loop_smoke.sql` covering every case in BUILD_PLAN.md task J6.
 
