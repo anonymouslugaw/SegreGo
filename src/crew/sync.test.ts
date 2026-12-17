@@ -99,6 +99,17 @@ describe("logCheck", () => {
     expect(await db.outbox.count()).toBe(0);
   });
 
+  it("stores a refusal's photo with the row, and refuses a photo on a collection", async () => {
+    await signIn();
+    const blob = new Blob(["jpeg"], { type: "image/jpeg" });
+    const check = await logCheck(STOP, "refused", "HALO", blob);
+    expect(await db.outbox.get(check.id)).toMatchObject({ hasPhoto: true, photoPath: null });
+    expect(await db.photos.get(check.id)).toBeDefined();
+
+    await expect(logCheck(STOP, "collected", null, blob)).rejects.toThrow(/only a refusal/);
+    expect(await db.outbox.count()).toBe(1);
+  });
+
   it("writes nothing when no crew is signed in", async () => {
     await expect(logCheck(STOP, "collected")).rejects.toThrow(/no crew/);
     expect(await db.outbox.count()).toBe(0);
@@ -125,6 +136,13 @@ describe("undoCheck", () => {
       expect(await db.outbox.get(check.id)).toBeDefined();
     }
     expect((await db.route.get("hh-1"))?.localResult).toBe("collected");
+  });
+
+  it("removes the photo of an undone refusal", async () => {
+    await signIn();
+    const check = await logCheck(STOP, "refused", "HALO", new Blob(["jpeg"], { type: "image/jpeg" }));
+    expect(await undoCheck(check.id)).toBe(true);
+    expect(await db.photos.count()).toBe(0);
   });
 
   it("returns false for an unknown check", async () => {
