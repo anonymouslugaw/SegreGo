@@ -2,10 +2,10 @@ import { lazy, Suspense, type ReactNode } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import CrewLogin from "./crew/CrewLogin";
 import CrewToday from "./crew/CrewToday";
+import SyncLog from "./crew/SyncLog";
 import { isMockMode } from "./lib/api";
 import { useProfile } from "./lib/auth";
 import { MockBanner } from "./shared/MockBanner";
-import { Placeholder } from "./shared/Placeholder";
 
 // Admin is its own chunk so the crew bundle on cheap phones stays small (ARCHITECTURE.md §2)
 const AdminRoutes = lazy(() => import("./admin/AdminRoutes"));
@@ -36,7 +36,7 @@ function AppRoutes() {
         path="/crew/sync"
         element={
           <RequireCrew>
-            <Placeholder path="/crew/sync" name="Sync log" />
+            <SyncLog />
           </RequireCrew>
         }
       />

@@ -1,12 +1,13 @@
 import { useSyncExternalStore } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { CircleAlert, CircleCheck, Clock, LogIn, RefreshCw } from "lucide-react";
 import { useUnsyncedCount } from "../lib/auth";
 import { t } from "./strings";
 import { getSyncStatus, subscribeSyncStatus, syncNow, type SyncStatus } from "./sync";
 
 // Header badge on Today (ARCHITECTURE.md §8.5): how many checks still wait, the last sync
-// error in plain Filipino, the way back to login, and I-sync ngayon (here until E6's Sync log).
+// error in plain Filipino, the way back to login, and I-sync ngayon. Tapping the count opens
+// the Sync log (team decision, E6 P1); I-sync ngayon stays here too.
 
 const BUTTON =
   "flex min-h-14 items-center gap-2 rounded-xl px-4 font-semibold " +
@@ -38,7 +39,10 @@ export default function SyncBadge() {
   const failed = status.failures > 0 && unsynced > 0;
   return (
     <div className="flex items-center justify-between gap-3" role="status">
-      <div className="font-semibold">
+      <Link
+        to="/crew/sync"
+        className="flex min-h-14 flex-col justify-center rounded-xl font-semibold underline decoration-2 underline-offset-4 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-teal-700"
+      >
         {unsynced === 0 ? (
           <p className="flex items-center gap-2 text-teal-800">
             <CircleCheck aria-hidden="true" size={22} />
@@ -56,7 +60,7 @@ export default function SyncBadge() {
             {t("sync.error", { message: errorWords(status) })}
           </p>
         )}
-      </div>
+      </Link>
       {/* Always there, so a crew can sync again and see that a repeat changes nothing */}
       <button
         type="button"

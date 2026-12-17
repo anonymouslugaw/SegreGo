@@ -38,6 +38,12 @@ export const strings = {
   // Not in PRD §9 yet: the {message} of sync.error, never the English detail (team decision, E5 P3)
   "sync.noSignal": "walang signal",
   "sync.serverProblem": "may problema sa server",
+  // Not in PRD §9 yet: Sync log rows, the developer-detail fold and the back button (team decision, E6 P1)
+  "sync.queued": "Naghihintay: {stop}",
+  "sync.synced": "Naka-sync: {stop}",
+  "sync.photo": "Na-upload ang litrato: {stop}",
+  "sync.detail": "Detalye",
+  back: "Bumalik",
   "colors.black": "itim",
   "colors.white": "puti",
   "colors.green": "berde",

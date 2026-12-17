@@ -1,4 +1,5 @@
 import Dexie, { type Table } from "dexie";
+import type { ApiErrorKind } from "../lib/api/errors";
 import type { ReasonCode } from "../lib/types";
 
 // Cached copy of get_crew_route(); localResult is what this phone recorded today.
@@ -40,7 +41,10 @@ export interface SyncLogEntry {
   at: number;
   type: "queued" | "synced" | "photo" | "error" | "receipt";
   checkId?: string;
-  message: string;
+  message: string; // for errors: developer detail, never shown to crews as-is
+  // Error entries only, so the Sync log can say what went wrong in Filipino (team decision,
+  // E6 P1). Not indexed, so no schema bump; entries without it read as a server problem.
+  kind?: ApiErrorKind;
 }
 
 // Keys: routeDate, crewId, crewCode, deviceId, settings
