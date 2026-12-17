@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { LoaderCircle, LogOut } from "lucide-react";
+import { Heart, LoaderCircle, LogOut } from "lucide-react";
 import { APP_NAME } from "../config";
 import { isApiError } from "../lib/api";
 import { logoutCrew, useProfile, useUnsyncedCount } from "../lib/auth";
@@ -16,6 +16,7 @@ import {
   isRouteStale,
   readForceRoute,
   readRouteDate,
+  readThanks,
   refreshRouteIfNeeded,
   startSyncLoop,
   subscribeRouteDownload,
@@ -23,7 +24,8 @@ import {
 } from "./sync";
 
 // Today screen (ARCHITECTURE.md §8.5). E2 builds the header and the cached route grouped by
-// purok; E3 adds StopCard (Nakolekta/Hindi buttons, swipes) and E4 the reason sheet.
+// purok; E3 adds StopCard (Nakolekta/Hindi buttons, swipes), E4 the reason sheet and E8 the
+// SALAMAT banner.
 
 const LONG_PRESS_MS = 800;
 
@@ -124,10 +126,23 @@ export default function CrewToday() {
         <div className="mt-2">
           <SyncBadge />
         </div>
+        <ThanksBanner />
       </header>
 
       <RouteBody stops={stops} routeDate={routeDate} today={today} download={download} />
     </main>
+  );
+}
+
+/** "{n} salamat ngayong linggo" from the count cached after each sync; hidden at 0 (PRD BR-30). */
+export function ThanksBanner() {
+  const thanks = useLiveQuery(readThanks, []);
+  if (!thanks) return null;
+  return (
+    <p className="mt-2 flex items-center gap-2 rounded-xl bg-teal-50 px-4 py-2 text-lg font-semibold text-teal-900">
+      <Heart aria-hidden="true" size={22} />
+      {t("today.thanks", { n: thanks })}
+    </p>
   );
 }
 

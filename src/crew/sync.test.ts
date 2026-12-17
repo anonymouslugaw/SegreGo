@@ -14,6 +14,7 @@ import {
   downloadRoute,
   getSyncStatus,
   logCheck,
+  readThanks,
   requestSync,
   resetSyncState,
   resumeSyncAfterLogin,
@@ -476,6 +477,59 @@ describe("receipts and photos", () => {
     expect(await db.outbox.get(check.id)).toMatchObject({ status: "synced", photoPath: path });
     expect(crewMock.storedChecks()[0]?.photo_path).toBe(path);
     expect(await db.photos.count()).toBe(0);
+  });
+});
+
+describe("SALAMAT count (E8)", () => {
+  async function signInMock() {
+    crewMock.reset();
+    const { crewId, crewCode } = await crewMock.signIn("TRUCK1", "000000");
+    await db.meta.bulkPut([
+      { key: "crewId", value: crewId },
+      { key: "crewCode", value: crewCode },
+      { key: "deviceId", value: "device-1" },
+      { key: "routeDate", value: manilaToday() },
+    ]);
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  }
+
+  it("caches the count after a sync, even with nothing to push", async () => {
+    await signInMock();
+    crewMock.setThanks(2);
+    await sync();
+    expect(await readThanks()).toBe(2);
+
+    crewMock.setThanks(0);
+    await sync();
+    expect(await readThanks()).toBe(0);
+  });
+
+  it("asks for the last 7 days", async () => {
+    await signInMock();
+    const spy = vi.spyOn(crewMock, "getCrewThanks");
+    await sync();
+    expect(spy).toHaveBeenCalledWith(7);
+  });
+
+  it("a failed refresh keeps the old count, logs it and leaves the sync status alone", async () => {
+    await signInMock();
+    crewMock.setThanks(2);
+    await sync();
+    vi.spyOn(crewMock, "getCrewThanks").mockRejectedValueOnce(new ApiError("network", "getCrewThanks: down"));
+
+    await sync();
+    expect(await readThanks()).toBe(2);
+    const errors = await db.syncLog.where("type").equals("error").toArray();
+    expect(errors.map((e) => e.message)).toContain("thanks: getCrewThanks: down");
+    expect(getSyncStatus()).toMatchObject({ failures: 0, lastError: null });
+  });
+
+  it("is not refreshed when the push fails", async () => {
+    await signInMock();
+    await logCheck(STOP, "collected");
+    crewMock.failNext(1);
+    await expect(sync()).rejects.toBeTruthy();
+    expect(await readThanks()).toBeNull();
   });
 });
 
