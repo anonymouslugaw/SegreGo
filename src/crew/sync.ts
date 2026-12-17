@@ -239,7 +239,27 @@ async function runSync(): Promise<void> {
     const done = await db.outbox.where("status").equals("synced").filter((c) => c.photoPath !== null).primaryKeys();
     await db.photos.bulkDelete(done);
   });
+  // Every successful run, even with nothing to push: a SALAMAT arrives without any crew action
+  await refreshThanks();
   await refreshRouteIfNeeded();
+}
+
+const THANKS_DAYS = 7; // PRD BR-30: "ngayong linggo" is the last 7 days
+
+/** The cached SALAMAT count (E8), or null before the first refresh on this phone. */
+export async function readThanks(): Promise<number | null> {
+  const row = await db.meta.get("thanks");
+  return typeof row?.value === "number" ? row.value : null;
+}
+
+/** Caches get_crew_thanks for offline display. A failure keeps the old count and is only logged. */
+async function refreshThanks(): Promise<void> {
+  try {
+    const count = await crewApi.getCrewThanks(THANKS_DAYS);
+    await db.meta.put({ key: "thanks", value: count });
+  } catch (error) {
+    await db.syncLog.add({ at: Date.now(), type: "error", message: `thanks: ${errorDetail(error)}` });
+  }
 }
 
 function errorDetail(error: unknown): string {

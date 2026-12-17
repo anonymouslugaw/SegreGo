@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { StopList } from "./CrewToday";
+import { StopList, ThanksBanner } from "./CrewToday";
 import { db, type RouteStop } from "./db";
 
 afterEach(cleanup);
@@ -139,5 +139,32 @@ describe("logging and undo", () => {
     drag(150);
     await vi.waitFor(async () => expect(await db.outbox.count()).toBe(1));
     expect((await db.route.get("hh-1"))?.localResult).toBe("collected");
+  });
+});
+
+describe("ThanksBanner", () => {
+  beforeEach(async () => {
+    await Promise.all(db.tables.map((table) => table.clear()));
+  });
+
+  it("shows the cached count", async () => {
+    await db.meta.put({ key: "thanks", value: 2 });
+    render(<ThanksBanner />);
+    expect(await screen.findByText("2 salamat ngayong linggo")).toBeTruthy();
+  });
+
+  it("hides at 0 and before the first refresh", async () => {
+    render(<ThanksBanner />);
+    await db.meta.put({ key: "thanks", value: 0 });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByText(/salamat ngayong linggo/)).toBeNull();
+  });
+
+  it("follows the cache when a sync updates it", async () => {
+    await db.meta.put({ key: "thanks", value: 2 });
+    render(<ThanksBanner />);
+    await screen.findByText("2 salamat ngayong linggo");
+    await db.meta.put({ key: "thanks", value: 3 });
+    expect(await screen.findByText("3 salamat ngayong linggo")).toBeTruthy();
   });
 });
