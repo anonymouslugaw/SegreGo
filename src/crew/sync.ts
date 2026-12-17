@@ -467,16 +467,19 @@ export type CheckResult = OutboxCheck["result"];
 
 /**
  * Records one stop on this phone: the outbox row, the stop's localResult and a `queued`
- * Sync log entry, all in one transaction so a closed app never leaves them half-written.
+ * Sync log entry, plus a refusal's photo (E7), all in one transaction: a closed app never
+ * leaves them half-written, and a sync never sends the row before its photo is stored.
  */
 export async function logCheck(
   stop: Pick<RouteStop, "householdId" | "routeId">,
   result: CheckResult,
   reason: ReasonCode | null = null,
+  photo: Blob | null = null,
 ): Promise<OutboxCheck> {
   if ((result === "refused") !== (reason !== null)) {
     throw new Error(`logCheck: result ${result} needs ${result === "refused" ? "a" : "no"} reason`);
   }
+  if (photo && result !== "refused") throw new Error("logCheck: only a refusal can have a photo");
   const profile = await readProfile();
   if (!profile) throw new Error("logCheck: no crew signed in on this phone");
 
@@ -489,15 +492,16 @@ export async function logCheck(
     checkedAt: new Date(now).toISOString(),
     result,
     reason,
-    hasPhoto: false,
+    hasPhoto: photo !== null,
     photoPath: null,
     status: "pending",
     attempts: 0,
     lastError: null,
     createdAt: now,
   };
-  await db.transaction("rw", db.outbox, db.route, db.syncLog, async () => {
+  await db.transaction("rw", db.outbox, db.route, db.syncLog, db.photos, async () => {
     await db.outbox.add(check);
+    if (photo) await db.photos.add({ checkId: check.id, blob: photo });
     await db.route.update(stop.householdId, { localResult: result });
     await db.syncLog.add({
       at: now,
@@ -517,10 +521,11 @@ export async function logCheck(
  * Returns false when the check could not be undone.
  */
 export async function undoCheck(checkId: string): Promise<boolean> {
-  return db.transaction("rw", db.outbox, db.route, db.syncLog, async () => {
+  return db.transaction("rw", db.outbox, db.route, db.syncLog, db.photos, async () => {
     const check = await db.outbox.get(checkId);
     if (!check || check.status !== "pending" || pushing.has(checkId)) return false;
     await db.outbox.delete(checkId);
+    await db.photos.delete(checkId);
     await db.route.update(check.householdId, { localResult: null });
     await db.syncLog.filter((entry) => entry.checkId === checkId && entry.type === "queued").delete();
     return true;

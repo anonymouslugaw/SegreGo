@@ -29,6 +29,8 @@ export const strings = {
   "reason.title": "Bakit hindi nakolekta?",
   "reason.photo": "Kunan ng litrato",
   "reason.photoNote": "Litrato ng basura lang po",
+  // Not in PRD §9 yet: shown when a photo can't be read or compressed (team decision, E7 P2)
+  "reason.photoError": "Hindi nakuha ang litrato. Subukan ulit.",
   "reason.save": "I-save",
   "reason.cancel": "Kanselahin",
   "sync.now": "I-sync ngayon",
