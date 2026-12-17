@@ -11,7 +11,7 @@ import {
   RefreshCw,
   type LucideIcon,
 } from "lucide-react";
-import { formatManila } from "../lib/dates";
+import { formatManila, manilaToday } from "../lib/dates";
 import type { ReasonCode } from "../lib/types";
 import { db, type SyncLogEntry } from "./db";
 import { REASONS } from "./reasons";
@@ -69,7 +69,15 @@ const ICONS: Record<SyncLogEntry["type"], LucideIcon> = {
   error: CircleAlert,
 };
 
-function rowText({ entry, stop }: LogRow): string {
+/** Time only for today's entries; earlier ones also get the Manila date ("Dis 16, 4:34 AM"). */
+export function entryTime(at: number, now: Date = new Date()): string {
+  if (manilaToday(new Date(at)) === manilaToday(now)) {
+    return formatManila(at, { hour: "numeric", minute: "2-digit", second: "2-digit" }, "fil-PH");
+  }
+  return formatManila(at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }, "fil-PH");
+}
+
+function rowText({ entry, stop, reason }: LogRow): string {
   // A check whose stop left the cache (yesterday's route) still gets a line, just unnamed
   const name = stop ?? "—";
   switch (entry.type) {
@@ -80,8 +88,9 @@ function rowText({ entry, stop }: LogRow): string {
     case "photo":
       return t("sync.photo", { stop: name });
     case "receipt":
-      // Already worded with sync.receipt when the receipt came in (sync.ts logReceipts)
-      return entry.message;
+      // Worded here, not from the saved text, so receipts saved with the reason code (E5)
+      // show the crew label too. Without the check, the saved text is all there is.
+      return reason ? t("sync.receipt", { reason: REASONS[reason].label }) : entry.message;
     case "error":
       return errorText(entry);
   }
@@ -111,7 +120,7 @@ function LogItem({ row }: { row: LogRow }) {
         <p className="text-lg font-semibold break-words">{rowText(row)}</p>
         <div className="mt-1 flex flex-wrap items-center gap-2">
           <time dateTime={new Date(entry.at).toISOString()} className="text-base text-gray-800">
-            {formatManila(entry.at, { hour: "numeric", minute: "2-digit", second: "2-digit" }, "fil-PH")}
+            {entryTime(entry.at)}
           </time>
           {reason && entry.type !== "error" && entry.type !== "receipt" && <ReasonChip code={reason} />}
         </div>

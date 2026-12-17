@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { db, type OutboxCheck } from "./db";
-import { errorText, readLogRows, SyncLogList } from "./SyncLog";
+import { entryTime, errorText, readLogRows, SyncLogList } from "./SyncLog";
 
 afterEach(cleanup);
 
@@ -52,7 +52,7 @@ describe("SyncLog", () => {
     ]);
     const items = await renderLog();
     expect(items.map((li) => li.querySelector("p")?.textContent)).toEqual([
-      "Naka-sync • HALO • SMS naka-queue (isang beses lang)",
+      "Naka-sync • Halo-halo • SMS naka-queue (isang beses lang)",
       "Naka-sync: Bahay 1",
       "Naghihintay: Bahay 1",
     ]);
@@ -83,6 +83,25 @@ describe("SyncLog", () => {
     await db.syncLog.add({ at: 1, type: "synced", checkId: "check-1", message: "HALO" });
     const [item] = await renderLog();
     expect(item?.querySelector("p")?.textContent).toBe("Naka-sync: —");
+  });
+
+  it("shows the crew label on a receipt saved with the reason code", async () => {
+    await db.outbox.put({ ...check, id: "check-2", reason: "PANGANIB" });
+    await db.syncLog.add({
+      at: 1,
+      type: "receipt",
+      checkId: "check-2",
+      message: "Naka-sync • PANGANIB • SMS naka-queue (isang beses lang)",
+    });
+    const [item] = await renderLog();
+    expect(item?.querySelector("p")?.textContent).toBe("Naka-sync • Mapanganib • SMS naka-queue (isang beses lang)");
+  });
+
+  it("shows time only for today and the Manila date for earlier days", () => {
+    // 2026-12-17 00:30 in Manila is still Dec 16 in UTC: the date must follow Manila
+    const now = new Date("2026-12-16T16:30:00Z");
+    expect(entryTime(Date.parse("2026-12-16T16:05:00Z"), now)).toBe("12:05:00 AM");
+    expect(entryTime(Date.parse("2026-12-15T20:34:00Z"), now)).toBe("Dis 16, 4:34 AM");
   });
 
   it("errorText falls back to a server problem without a kind", () => {
