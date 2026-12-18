@@ -588,4 +588,206 @@ begin
   if v_n <> 0 then raise exception 'FAIL: C11 % new app_errors rows, first: %', v_n, (select context from app_errors order by id desc limit 1); end if;
 end $$;
 
+-- ---------------------------------------------------------------------------------------------
+-- Part D (J8): the Sunday purok scoreboard
+-- ---------------------------------------------------------------------------------------------
+-- A first-pass check at 9:00 AM Manila on p_day for the p_n-th household without a phone in Purok p_purok,
+-- saved as postgres on its own route. Phone-less households, so only the scoreboard can queue SMS here.
+create function pg_temp.sb_check(p_purok text, p_n int, p_day date, p_reason reason_code default null) returns uuid
+language plpgsql as $$
+declare v_id uuid := gen_random_uuid(); v_h uuid; v_route uuid; v_crew uuid;
+begin
+  select h.id, ro.id, ro.crew_id into v_h, v_route, v_crew
+    from households h join puroks p on p.id = h.purok_id join route_stops rs on rs.household_id = h.id join routes ro on ro.id = rs.route_id
+   where p.name = p_purok and h.phone is null order by h.label offset p_n - 1 limit 1;
+  if v_h is null then raise exception 'FAIL: D setup, Purok % has fewer than % phone-less households on a route', p_purok, p_n; end if;
+  insert into checks (id, household_id, crew_id, route_id, checked_at, result, reason)
+  values (v_id, v_h, v_crew, v_route, (p_day + time '09:00') at time zone 'Asia/Manila',
+          case when p_reason is null then 'collected' else 'refused' end::check_result, p_reason);
+  return v_id;
+end $$;
+
+-- Scoreboard SMS queued for the week starting p_week (all of them, or one household's)
+create function pg_temp.sb(p_week date, p_house uuid default null) returns int language sql as $$
+  select count(*)::int from sms_outbox
+   where kind = 'scoreboard' and dedupe_key like '%:' || p_week and (p_house is null or household_id = p_house) $$;
+
+create function pg_temp.sb_clear(p_week date) returns void language sql as $$
+  delete from sms_outbox where kind = 'scoreboard' and dedupe_key like '%:' || p_week $$;
+
+do $$
+declare
+  -- Two past weeks nobody has data for: A = Mon Oct 27 to Sun Nov 2, 2025 (a first Sunday, day 2),
+  -- B = Mon Nov 3 to Sun Nov 9, 2025 (day 9). B's previous week is A; A's previous week is empty.
+  v_a date := '2025-10-27'; v_b date := '2025-11-03';
+  v_brgy uuid; v_coord uuid; v_truck1 uuid; v_p2 uuid; v_h07 uuid; v_h14 uuid; v_h31 uuid; v_lead text;
+  v_errors int; v_n int; v_q int; v_text text; v_phone text; v_day date; t uuid;
+begin
+  -- enqueue_scoreboard() is always called in its own statement, as postgres with nobody signed in (like pg_cron).
+  -- Setup: P1-007 (English), P2-014 (English) and P5-031 (Filipino) are the only phones; Purok 2's leader
+  -- phone is P2-014's own number, set from the table here and rolled back. No number is ever printed.
+  reset role;
+  perform set_config('request.jwt.claims', '', true), set_config('request.jwt.claim.sub', '', true);
+  select h.barangay_id, h.id into v_brgy, v_h14 from households h join puroks p on p.id = h.purok_id where h.label = 'P2-014' and p.name = '2';
+  select h.id into v_h07 from households h join puroks p on p.id = h.purok_id where h.label = 'P1-007' and p.name = '1';
+  select h.id into v_h31 from households h join puroks p on p.id = h.purok_id where h.label = 'P5-031' and p.name = '5';
+  select id into v_p2 from puroks where barangay_id = v_brgy and name = '2';
+  select user_id into v_coord from profiles where role = 'coordinator' limit 1;
+  select id into v_truck1 from auth.users where email = 'truck1@crew.example.com';
+  select count(*) into v_n from households where barangay_id = v_brgy and phone is not null;
+  if num_nulls(v_brgy, v_h07, v_h31, v_p2, v_coord, v_truck1) > 0 or v_n <> 3 then raise exception 'FAIL: D setup, seed data is missing'; end if;
+  if exists (select 1 from checks where local_date between v_a - 7 and v_b + 6) then raise exception 'FAIL: D setup, the test weeks already have checks'; end if;
+  update households set consent_at = coalesce(consent_at, now()), sms_opt_out = false, scoreboard_opt_in = false,
+                        language = case when label = 'P5-031' then 'fil' else 'en' end::lang_code
+   where id in (v_h07, v_h14, v_h31);
+  update households set scoreboard_opt_in = true where id = v_h14;
+  update puroks set leader_phone = null where barangay_id = v_brgy;
+  update puroks set leader_phone = (select phone from households where id = v_h14) where id = v_p2;
+  update settings set scoreboard_monthly_all = true where barangay_id = v_brgy;
+  v_lead := 'scoreboard:leader:' || v_p2 || ':';
+  select count(*) into v_errors from app_errors;
+
+  -- Week A: P1 2 of 4 refused (50), P2 1 of 3 (67), P3 1 of 1 ok and P5 2 of 2 ok (100, tied: P3 is top by sort order)
+  perform pg_temp.sb_check('1', 1, v_a, 'HALO');
+  perform pg_temp.sb_check('1', 2, v_a, 'KULAY');
+  perform pg_temp.sb_check('1', 3, v_a);
+  perform pg_temp.sb_check('1', 4, v_a);
+  perform pg_temp.sb_check('2', 1, v_a + 1, 'HALO');
+  perform pg_temp.sb_check('2', 2, v_a + 1);
+  perform pg_temp.sb_check('2', 3, v_a + 1);
+  perform pg_temp.sb_check('3', 1, v_a + 2);
+  perform pg_temp.sb_check('5', 1, v_a + 3);
+  perform pg_temp.sb_check('5', 2, v_a + 3);
+  -- Week B: P1 1 of 3 (67, +17). P2 2 of 3 (33): one refusal overturned still counts, a refused re-check
+  -- doesn't; 33 - 67 = -34 (rounding the 1-decimal rates instead would give -33). P3 2 of 2 and P4 4 of 4
+  -- (100, tied: P3 is top), P3 +0 against 100, P4 +0 with no week before. P5 only a re-check: skipped. P6 nothing.
+  perform pg_temp.sb_check('1', 1, v_b, 'HALO');
+  perform pg_temp.sb_check('1', 2, v_b);
+  perform pg_temp.sb_check('1', 3, v_b);
+  perform pg_temp.sb_check('2', 1, v_b + 1, 'HALO');
+  t := pg_temp.sb_check('2', 2, v_b + 1, 'KULAY');
+  update oops set status = 'overturned' where check_id = t;
+  perform pg_temp.sb_check('2', 3, v_b + 1);
+  t := pg_temp.sb_check('2', 4, v_b + 3, 'HALO');
+  update checks set is_recheck = true where id = t;
+  perform pg_temp.sb_check('3', 1, v_b + 2);
+  perform pg_temp.sb_check('3', 2, v_b + 2);
+  foreach v_n in array array[1, 2, 3, 4] loop perform pg_temp.sb_check('4', v_n, v_b + 2); end loop;
+  t := pg_temp.sb_check('5', 1, v_b + 3);
+  update checks set is_recheck = true where id = t;
+
+  -- D1. Coordinators see these weeks in purok_weekly, crew accounts see no rows; enqueue_scoreboard is internal
+  perform pg_temp.sign_in(v_coord);
+  set local role authenticated;
+  select string_agg(purok_name || ':' || first_pass_checks || '/' || first_pass_refusals, ' ' order by purok_name) into v_text
+    from purok_weekly where week_start = v_b;
+  reset role;
+  perform pg_temp.sign_in(v_truck1);
+  set local role authenticated;
+  select count(*) into v_n from purok_weekly;
+  reset role;
+  perform set_config('request.jwt.claims', '', true), set_config('request.jwt.claim.sub', '', true);
+  if v_text is distinct from '1:3/1 2:3/2 3:2/0 4:4/0 5:0/0' or v_n <> 0 then raise exception 'FAIL: D1 coordinator sees %, crew sees % rows', v_text, v_n; end if;
+  if has_function_privilege('anon', 'enqueue_scoreboard(date)', 'execute') or has_function_privilege('authenticated', 'enqueue_scoreboard(date)', 'execute')
+     or not has_function_privilege('service_role', 'enqueue_scoreboard(date)', 'execute')
+     or (select pg_get_function_arguments('enqueue_scoreboard(date)'::regprocedure)) <> 'p_today date DEFAULT manila_today()' then
+    raise exception 'FAIL: D1 grants or signature of enqueue_scoreboard are wrong'; end if;
+
+  -- D2. First Sunday (day 2) with scoreboard_monthly_all on: the leader (Filipino) and every consenting
+  --     household with a phone in a purok with checks: P1-007 (English) and P5-031, neither opted in.
+  --     P2-014 is opted in but has the leader's number, so it gets only the leader text. No week before: +0.
+  v_q := enqueue_scoreboard(v_a + 6);
+  if v_q <> 3 or pg_temp.sb(v_a) <> 3 or pg_temp.sb(v_a, v_h14) <> 0 then
+    raise exception 'FAIL: D2 day-2 run queued % (% rows, % for P2-014), want 3', v_q, pg_temp.sb(v_a), pg_temp.sb(v_a, v_h14); end if;
+  if pg_temp.body(v_lead || v_a) is distinct from 'Brgy Maliwanag: Purok 2 67% maayos ngayong linggo (+0 pts). Nangunguna: Purok 3 100%. Reply STOP para huminto.'
+     or (select household_id is not null or to_phone is distinct from (select phone from households where id = v_h14) from sms_outbox where dedupe_key = v_lead || v_a) then
+    raise exception 'FAIL: D2 leader text: %', pg_temp.body(v_lead || v_a); end if;
+  if pg_temp.body('scoreboard:' || v_h07 || ':' || v_a) is distinct from 'Brgy Maliwanag: Purok 1 50% sorted right this week (+0 pts). Top: Purok 3 100%. Reply STOP to opt out.' then
+    raise exception 'FAIL: D2 P1-007 text: %', pg_temp.body('scoreboard:' || v_h07 || ':' || v_a); end if;
+  if pg_temp.body('scoreboard:' || v_h31 || ':' || v_a) is distinct from 'Brgy Maliwanag: Purok 5 100% maayos ngayong linggo (+0 pts). Nangunguna: Purok 3 100%. Reply STOP para huminto.' then
+    raise exception 'FAIL: D2 P5-031 text: %', pg_temp.body('scoreboard:' || v_h31 || ':' || v_a); end if;
+
+  -- D3. Same day with scoreboard_monthly_all off: only the leader; then P5-031 opts in and gets it too
+  perform pg_temp.sb_clear(v_a);
+  update settings set scoreboard_monthly_all = false where barangay_id = v_brgy;
+  v_q := enqueue_scoreboard(v_a + 6);
+  if v_q <> 1 or pg_temp.body(v_lead || v_a) is null then raise exception 'FAIL: D3 monthly off queued %, want only the leader', v_q; end if;
+  update households set scoreboard_opt_in = true where id = v_h31;
+  v_q := enqueue_scoreboard(v_a + 6);
+  if v_q <> 1 or pg_temp.sb(v_a, v_h31) <> 1 or pg_temp.sb(v_a, v_h07) <> 0 then raise exception 'FAIL: D3 opted-in P5-031: queued %', v_q; end if;
+
+  -- D4. Next week, Sunday Nov 9 (day 9), monthly on, P1-007 opted in: new texts for the leader and P1-007.
+  --     Signed deltas against week A, top purok tie, and P5 (re-checks only) skipped although P5-031 opted in.
+  update settings set scoreboard_monthly_all = true where barangay_id = v_brgy;
+  update households set scoreboard_opt_in = true where id = v_h07;
+  v_q := enqueue_scoreboard(v_b + 6);
+  if v_q <> 2 or pg_temp.sb(v_b) <> 2 or pg_temp.sb(v_b, v_h31) <> 0 or pg_temp.sb(v_b, v_h14) <> 0 then
+    raise exception 'FAIL: D4 week B queued % (% rows), want leader + P1-007', v_q, pg_temp.sb(v_b); end if;
+  if pg_temp.body(v_lead || v_b) is distinct from 'Brgy Maliwanag: Purok 2 33% maayos ngayong linggo (-34 pts). Nangunguna: Purok 3 100%. Reply STOP para huminto.' then
+    raise exception 'FAIL: D4 leader text: %', pg_temp.body(v_lead || v_b); end if;
+  if pg_temp.body('scoreboard:' || v_h07 || ':' || v_b) is distinct from 'Brgy Maliwanag: Purok 1 67% sorted right this week (+17 pts). Top: Purok 3 100%. Reply STOP to opt out.' then
+    raise exception 'FAIL: D4 P1-007 text: %', pg_temp.body('scoreboard:' || v_h07 || ':' || v_b); end if;
+
+  -- D5. Running it again in the same week (Friday Nov 7) queues nothing new
+  v_q := enqueue_scoreboard(v_b + 4);
+  if v_q <> 0 or pg_temp.sb(v_b) <> 2 or pg_temp.sb(v_a) <> 2 then raise exception 'FAIL: D5 a second run queued %', v_q; end if;
+
+  -- D6. Day 9 with monthly on: a consenting household that didn't opt in gets nothing
+  perform pg_temp.sb_clear(v_b);
+  update households set scoreboard_opt_in = false where id = v_h07;
+  v_q := enqueue_scoreboard(v_b + 6);
+  if v_q <> 1 or pg_temp.sb(v_b, v_h07) <> 0 then raise exception 'FAIL: D6 day 9 sent to a household that did not opt in'; end if;
+
+  -- D7. Opted in but no consent, opted out, or no phone: nothing. Back to normal: one text.
+  update households set scoreboard_opt_in = true, consent_at = null where id = v_h07;
+  v_q := enqueue_scoreboard(v_b + 6);
+  if v_q <> 0 then raise exception 'FAIL: D7 sent without consent'; end if;
+  update households set consent_at = now(), sms_opt_out = true where id = v_h07;
+  v_q := enqueue_scoreboard(v_b + 6);
+  if v_q <> 0 then raise exception 'FAIL: D7 sent to an opted-out household'; end if;
+  select phone into v_phone from households where id = v_h07;
+  update households set sms_opt_out = false, phone = null where id = v_h07;
+  v_q := enqueue_scoreboard(v_b + 6);
+  if v_q <> 0 then raise exception 'FAIL: D7 queued % with no phone', v_q; end if;
+  update households set phone = v_phone where id = v_h07;
+  v_q := enqueue_scoreboard(v_b + 6);
+  if v_q <> 1 or pg_temp.sb(v_b, v_h07) <> 1 then raise exception 'FAIL: D7 P1-007 back to normal queued %', v_q; end if;
+
+  -- D8. A leader number whose household replied STOP gets nothing; a purok with no leader phone sends no leader text
+  perform pg_temp.sb_clear(v_b);
+  update households set sms_opt_out = true where id = v_h14;
+  v_q := enqueue_scoreboard(v_b + 6);
+  if v_q <> 1 or pg_temp.body(v_lead || v_b) is not null or pg_temp.sb(v_b, v_h14) <> 0 then raise exception 'FAIL: D8 leader who replied STOP: queued %', v_q; end if;
+  update households set sms_opt_out = false where id = v_h14;
+  update puroks set leader_phone = null where id = v_p2;
+  perform pg_temp.sb_clear(v_b);
+  v_q := enqueue_scoreboard(v_b + 6);
+  if v_q <> 2 or pg_temp.body(v_lead || v_b) is not null
+     or pg_temp.body('scoreboard:' || v_h14 || ':' || v_b) is distinct from 'Brgy Maliwanag: Purok 2 33% sorted right this week (-34 pts). Top: Purok 3 100%. Reply STOP to opt out.' then
+    raise exception 'FAIL: D8 no leader phone: queued %, P2-014 %', v_q, pg_temp.body('scoreboard:' || v_h14 || ':' || v_b); end if;
+  update puroks set leader_phone = (select phone from households where id = v_h14) where id = v_p2;
+
+  -- D9. The scoreboard job runs Sunday 10:00 UTC = 6:00 PM Manila the same Sunday, so a run at that moment
+  --     scores the Monday-to-Sunday week that just ended
+  v_day := (timestamptz '2025-11-09 10:00+00' at time zone 'Asia/Manila')::date;
+  perform pg_temp.sb_clear(v_b);
+  v_q := enqueue_scoreboard(v_day);
+  if v_day <> v_b + 6 or extract(isodow from v_day) <> 7 or v_q <> 2 or pg_temp.body(v_lead || v_b) is null then
+    raise exception 'FAIL: D9 run at the cron time (%) queued %', v_day, v_q; end if;
+  select string_agg(jobname || ' ' || schedule || ' ' || command, ', ') into v_text from cron.job where active and jobname = 'scoreboard';
+  if v_text is distinct from 'scoreboard 0 10 * * 0  select enqueue_scoreboard() '
+     or coalesce(current_setting('cron.timezone', true), 'GMT') not in ('GMT', 'UTC', 'Etc/UTC') then
+    raise exception 'FAIL: D9 cron job: %, cron.timezone %', v_text, current_setting('cron.timezone', true); end if;
+
+  -- D10. Worst case (14-character signature, 12-character purok names, 100%, -100 pts): 135 and 127 characters, GSM-7 only
+  select string_agg(language || ' ' || char_length(render_sms('scoreboard', language, jsonb_build_object('brgy', repeat('B', 14),
+           'purok', repeat('P', 12), 'top', repeat('T', 12), 'rate', '100', 'top_rate', '100', 'delta', '-100'))), ', ' order by language::text)
+    into v_text from sms_templates where kind = 'scoreboard';
+  if v_text is distinct from 'en 127, fil 135' then raise exception 'FAIL: D10 worst-case scoreboard lengths: %', v_text; end if;
+
+  -- D11. Nothing went to app_errors
+  select count(*) - v_errors into v_n from app_errors;
+  if v_n <> 0 then raise exception 'FAIL: D11 % new app_errors rows, first: %', v_n, (select context from app_errors order by id desc limit 1); end if;
+end $$;
+
 rollback;

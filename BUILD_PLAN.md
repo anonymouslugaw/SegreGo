@@ -360,10 +360,10 @@ Every card's checklist must be ticked before its pull request is merged. Every c
   1. **P1 · Risk score and nudges** (1.25 h): `0009_risk_nudges.sql` and part C of the smoke test. *Check:* Dry run: score 0.800 ± 0.001; second `enqueue_nudges()` queues nothing. *Save:* `feat(j7): p1 risk score and nudges`
   2. **P2 · Push and check** (45 min): You run `supabase db push --remote`; check the cron job and one real nudge on a team phone if tomorrow is a collection day. *Check:* Every J7 box below ticked. *Save:* `test(j7): p2 nudge checks`
 - **Done when:**
-  - [ ] Smoke test part C: a household with 3 HALO refusals in the last 8 weeks (last one 4 days ago, last two the same reason) scores `0.5×0.75 + 0.3×e^(−4/14) + 0.2 = 0.800` (± 0.001); a household with none scores 0
-  - [ ] `enqueue_nudges()` run the evening before a collection day queues one `nudge` for that household naming HALO; running it again queues nothing
-  - [ ] Households without consent are never nudged
-  - [ ] Cron job `nudges` shows in `cron.job`
+  - [x] Smoke test part C: a household with 3 HALO refusals in the last 8 weeks (last one 4 days ago, last two the same reason) scores `0.5×0.75 + 0.3×e^(−4/14) + 0.2 = 0.800` (± 0.001); a household with none scores 0
+  - [x] `enqueue_nudges()` run the evening before a collection day queues one `nudge` for that household naming HALO; running it again queues nothing
+  - [x] Households without consent are never nudged
+  - [x] Cron job `nudges` shows in `cron.job`
 - **Starter prompt:**
   > Read RULES.md and task card J7 in BUILD_PLAN.md §6, and work through its phases one at a time, stopping at each save point. Then read PRD.md §6.6, then ARCHITECTURE.md §5.8 (`risk_scores` and `enqueue_nudges`) and §12. Create `0009_risk_nudges.sql` and add part C to `supabase/tests/loop_smoke.sql` with the exact score check in BUILD_PLAN.md task J7.
 
