@@ -1497,12 +1497,18 @@ Run from the repo root with `npm --prefix scripts run seed`. `scripts/package.js
 
 `scripts/demo-scenario.ts` (`npm --prefix scripts run demo:scenario`) prepares the "next collection day" scene without sending any SMS:
 
-1. Run the same reset as `--reset-activity`.
-2. Remember `consent_at` of `P5-031` and `P1-007`, then set it to null for both (so `enqueue_sms` queues nothing).
-3. `P5-031` (TRUCK2): insert a refused `KULAY` check with `checked_at = now() − 3 days` on the TRUCK2 route; then update its tag to `status = 'recheck_due'`, `ayos_at = now() − 2 days`, `next_pass_date = ` today (Manila). Today's TRUCK2 list now shows it as a re-check.
-4. `P1-007` (TRUCK1): insert refused `HALO` checks at `now() − 16 days` and `now() − 9 days`; then set any of its open tags to `expired`. Its risk score is then about 0.61, so it is nudged the evening before the next TRUCK1 day.
-5. Restore both `consent_at` values. Delete any `sms_outbox` rows for these two households created since step 2 (there should be none).
-6. Print what it did. `P2-014` stays clean for the live refusal.
+1. Run the same reset as `--reset-activity`. The reset code is copied into the script, because importing `seed.ts` would run the whole seed.
+2. Remember `consent_at` of `P5-031` and `P1-007` and print it (so a human can put it back by hand if the run is cut off), then set it to null for both (so `enqueue_sms` queues nothing).
+3. `P5-031` (TRUCK2): insert a refused `KULAY` check with `checked_at = now() − 3 days` on the TRUCK2 route; then update its tag to `status = 'recheck_due'`, `ayos_at = now() − 2 days`, `next_pass_date = manila_today()`. Today's TRUCK2 list now shows it as a re-check.
+4. `P1-007` (TRUCK1): insert refused `HALO` checks at `now() − 16 days` and `now() − 9 days`, oldest first; then set any of its open tags to `expired` with `resolved_at = now()`. Its risk score is then about 0.61 (0.608), and about 0.57–0.60 by the nudge evening, so it is nudged the evening before the next TRUCK1 day, then every 7 days (the cooldown) while its score stays at or above `nudge_min_score`.
+5. Restore both `consent_at` values, even if a step above failed. A household that had no consent stays without it, and step 2 says so. Delete any `sms_outbox` rows for these two households (step 1 emptied the outbox, so there should be none).
+6. Print what it did: labels, counts and scores only, never phone numbers. `P2-014` stays clean for the live refusal.
+
+Side effects to plan for:
+
+- `P5-031` is the only TRUCK2 household that can receive SMS, so its single refusal (score about 0.32–0.37 within 7 days of the check) also earns it a nudge the evening before the next TRUCK2 day. Both nudges go to team phones.
+- The reset deletes the current week's real checks, so that Sunday's scoreboard and the following nudges are computed from the scenario only (a purok with no first-pass checks that week gets no scoreboard text). Run it when losing the week's data is fine, and never on a Sunday between 6 PM and 9 PM, when those texts may still be waiting in the outbox.
+- Running it again is safe: it resets first. Run it on the day of the demo, since every date in it is relative to now.
 
 `scripts/register-webhooks.ts` registers four webhooks (`sms:received`, `sms:sent`, `sms:delivered`, `sms:failed`) by POSTing `{ "url": "<project>/functions/v1/sms-webhook", "event": "<event>" }` to `${SMSGATE_BASE_URL}/webhooks` with Basic auth, after deleting existing webhooks with the same URL (`GET` then `DELETE /webhooks/{id}`).
 
