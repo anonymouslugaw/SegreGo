@@ -412,4 +412,180 @@ begin
   if v_n <> 0 then raise exception 'FAIL: B10 % new app_errors rows, first: %', v_n, (select context from app_errors order by id desc limit 1); end if;
 end $$;
 
+-- ---------------------------------------------------------------------------------------------
+-- Part C (J7): risk score and the nightly nudge
+-- ---------------------------------------------------------------------------------------------
+-- A first-pass refusal p_days_ago days before today (Manila) at 9:00 AM, on the household's own route.
+-- Saved as postgres, so it works for TRUCK2 households too; the check triggers still run.
+create function pg_temp.refuse(p_label text, p_days_ago int, p_reason reason_code) returns uuid
+language plpgsql as $$
+declare v_id uuid := gen_random_uuid();
+begin
+  insert into checks (id, household_id, crew_id, route_id, checked_at, result, reason)
+  select v_id, h.id, ro.crew_id, ro.id, ((manila_today() - p_days_ago) + time '09:00') at time zone 'Asia/Manila', 'refused', p_reason
+    from households h join route_stops rs on rs.household_id = h.id join routes ro on ro.id = rs.route_id
+   where h.label = p_label;
+  if not found then raise exception 'FAIL: C setup, % is on no route', p_label; end if;
+  return v_id;
+end $$;
+
+create function pg_temp.risk(p_label text) returns risk_scores language sql as $$
+  select r.* from risk_scores r join households h on h.id = r.household_id where h.label = p_label $$;
+
+create function pg_temp.nudges(p_label text) returns int language sql as $$
+  select count(*)::int from sms_outbox o join households h on h.id = o.household_id where h.label = p_label and o.kind = 'nudge' $$;
+
+-- The whole run happens in one transaction, so "tomorrow" is set by moving the routes' collection days
+-- (rolled back): v_day is tomorrow's weekday, v_other is a day that isn't tomorrow.
+create function pg_temp.collect(p_code text, p_day int) returns void language sql as $$
+  update routes set collection_days = array[p_day] where crew_id = (select id from crews where code = p_code) $$;
+
+do $$
+declare
+  v_tom date := manila_today() + 1; v_day int := extract(isodow from manila_today() + 1)::int; v_other int;
+  v_brgy uuid; v_coord uuid; v_truck1 uuid; v_h14 uuid; v_h07 uuid; v_h31 uuid; v_houses uuid[]; v_none text;
+  v_errors int; v_n int; v_q int; v_score numeric; v_text text; t uuid; r record;
+begin
+  -- enqueue_nudges() is always called in its own statement: a query in the same statement still sees
+  -- the outbox from before it ran. pg_temp.nudges() is a separate function call, so it sees the new rows.
+  -- Setup: P2-014 and P1-007 (TRUCK1, Mon/Thu) and P5-031 (TRUCK2, Tue/Fri) have phones; P1-001 (TRUCK1) has
+  -- consent but no phone.
+  -- Every earlier tag of these four is marked overturned, so only the refusals below count, and their
+  -- earlier nudges are removed. No number is ever printed.
+  v_other := v_day % 7 + 1;
+  select h.barangay_id, h.id into v_brgy, v_h14 from households h where label = 'P2-014';
+  select id into v_h07 from households where label = 'P1-007';
+  select id into v_h31 from households where label = 'P5-031';
+  select user_id into v_coord from profiles where role = 'coordinator' limit 1;
+  select id into v_truck1 from auth.users where email = 'truck1@crew.example.com';
+  select array_agg(id) into v_houses from households where label in ('P2-014', 'P1-007', 'P5-031', 'P1-001');
+  select h.label into v_none from households h join route_stops rs on rs.household_id = h.id
+   where h.phone is null and not exists (select 1 from checks c where c.household_id = h.id) order by h.label limit 1;
+  select count(*) into v_n from households where label in ('P2-014', 'P1-007', 'P5-031') and phone is not null;
+  if num_nulls(v_brgy, v_h07, v_h31, v_coord, v_truck1, v_none) > 0 or cardinality(v_houses) <> 4 or v_n <> 3
+     or (select phone from households where label = 'P1-001') is not null then raise exception 'FAIL: C setup, seed data is missing'; end if;
+  update households set consent_at = coalesce(consent_at, now()), sms_opt_out = false, language = 'fil'
+   where label in ('P2-014', 'P1-007', 'P5-031', 'P1-001');   -- P1-001: consent but no phone
+  update settings set nudge_top_share = 0.1, nudge_min_score = 0.3, nudge_cooldown_days = 7 where barangay_id = v_brgy;
+  update oops set status = 'overturned' where household_id = any(v_houses);
+  delete from sms_outbox where kind = 'nudge' and household_id = any(v_houses);
+  select count(*) into v_errors from app_errors;
+
+  -- C1. P2-014: HALO refused 60 (outside the 8 weeks), 32, 18 and 4 days ago.
+  --     0.5 x min(3/4, 1) + 0.3 x e^(-4/14) + 0.2 x [same reason twice] = 0.800
+  perform pg_temp.refuse('P2-014', 60, 'HALO');
+  perform pg_temp.refuse('P2-014', 32, 'HALO');
+  perform pg_temp.refuse('P2-014', 18, 'HALO');
+  t := pg_temp.refuse('P2-014', 4, 'HALO');
+  select * into r from pg_temp.risk('P2-014');
+  if r.refusals_8w <> 3 or r.days_since_last <> 4 or not r.same_reason_twice or r.top_reason is distinct from 'HALO' or abs(r.score - 0.800) > 0.001 then
+    raise exception 'FAIL: C1 P2-014 risk: %', r; end if;
+
+  -- C2. An overturned tag doesn't count. No refusals scores 0, and so does a refusal 57 days ago; 56 days ago counts.
+  update oops set status = 'overturned' where check_id = t;
+  select * into r from pg_temp.risk('P2-014');
+  if r.refusals_8w <> 2 or r.days_since_last <> 18 then raise exception 'FAIL: C2 an overturned tag still counts: %', r; end if;
+  update oops set status = 'awaiting_reply' where check_id = t;
+  select * into r from pg_temp.risk(v_none);
+  if r.score <> 0 or r.refusals_8w <> 0 or r.days_since_last is not null or r.top_reason is not null or r.same_reason_twice then
+    raise exception 'FAIL: C2 no refusals scores %', r.score; end if;
+  t := pg_temp.refuse(v_none, 57, 'PANGANIB');
+  if (select score from pg_temp.risk(v_none)) <> 0 then raise exception 'FAIL: C2 a refusal 57 days ago counts'; end if;
+  update oops set status = 'expired' where check_id = t;
+  perform pg_temp.refuse(v_none, 56, 'PANGANIB');
+  if (select refusals_8w from pg_temp.risk(v_none)) <> 1 then raise exception 'FAIL: C2 a refusal 56 days ago does not count'; end if;
+
+  -- Scores for the nudge steps: P1-007 and P1-001 0.942 (above P2-014), P5-031 0.660
+  foreach v_n in array array[24, 17, 10, 3] loop
+    perform pg_temp.refuse('P1-007', v_n, 'KULAY');
+    perform pg_temp.refuse('P1-001', v_n, 'MATULIS');
+  end loop;
+  perform pg_temp.refuse('P5-031', 10, 'BENTA');
+  perform pg_temp.refuse('P5-031', 5, 'BENTA');
+  if (select score from pg_temp.risk('P1-007')) <> 0.942 or (select score from pg_temp.risk('P5-031')) <> 0.660 then
+    raise exception 'FAIL: C setup scores % and %', (select score from pg_temp.risk('P1-007')), (select score from pg_temp.risk('P5-031')); end if;
+
+  -- C3. Coordinators see the score, crew accounts see no rows, anon nothing; enqueue_nudges is internal
+  perform pg_temp.sign_in(v_coord);
+  set local role authenticated;
+  select score into v_score from risk_scores where household_id = v_h14;
+  reset role;
+  perform pg_temp.sign_in(v_truck1);
+  set local role authenticated;
+  select count(*) into v_n from risk_scores;
+  reset role;
+  if v_score is distinct from 0.800 or v_n <> 0 then raise exception 'FAIL: C3 coordinator sees %, crew sees % rows', v_score, v_n; end if;
+  if has_table_privilege('anon', 'risk_scores', 'select') or not has_table_privilege('authenticated', 'risk_scores', 'select')
+     or has_function_privilege('anon', 'enqueue_nudges()', 'execute') or has_function_privilege('authenticated', 'enqueue_nudges()', 'execute') then
+    raise exception 'FAIL: C3 grants on risk_scores or enqueue_nudges are wrong'; end if;
+
+  -- C4. An evening before no collection day queues nothing
+  perform pg_temp.collect('TRUCK1', v_other);
+  perform pg_temp.collect('TRUCK2', v_other);
+  v_q := enqueue_nudges();
+  if v_q <> 0 or pg_temp.nudges('P2-014') + pg_temp.nudges('P1-007') + pg_temp.nudges('P1-001') + pg_temp.nudges('P5-031') <> 0 then
+    raise exception 'FAIL: C4 a nudge was queued with no collection tomorrow'; end if;
+
+  -- C5. TRUCK1 collects tomorrow. P1-007 (no consent) and P1-001 (no phone) outscore P2-014 but can't be texted,
+  --     so they don't take its slot: one nudge for P2-014 naming HALO. Running it again queues nothing.
+  update households set consent_at = null where label = 'P1-007';
+  perform pg_temp.collect('TRUCK1', v_day);
+  v_q := enqueue_nudges();
+  if v_q <> 1 or pg_temp.nudges('P2-014') <> 1 or pg_temp.nudges('P1-007') + pg_temp.nudges('P1-001') + pg_temp.nudges('P5-031') <> 0 then
+    raise exception 'FAIL: C5 queued %, % for P2-014', v_q, pg_temp.nudges('P2-014'); end if;
+  if pg_temp.body('nudge:' || v_h14 || ':' || v_tom) is distinct from 'Brgy Maliwanag: Paalala, may kolekta bukas. Madalas na dahilan ng hindi pagkuha sa inyo: halo ang basa at tuyo. Salamat po!' then
+    raise exception 'FAIL: C5 nudge: %', pg_temp.body('nudge:' || v_h14 || ':' || v_tom); end if;
+  v_q := enqueue_nudges();
+  if v_q <> 0 or pg_temp.nudges('P2-014') <> 1 then raise exception 'FAIL: C5 a second run queued another nudge'; end if;
+
+  -- C6. P1-007 has consent again but replied STOP: it still doesn't take P2-014's slot
+  delete from sms_outbox where kind = 'nudge' and household_id = any(v_houses);
+  update households set consent_at = now(), sms_opt_out = true where label = 'P1-007';
+  v_q := enqueue_nudges();
+  if v_q <> 1 or pg_temp.nudges('P2-014') <> 1 or pg_temp.nudges('P1-007') <> 0 then
+    raise exception 'FAIL: C6 an opted-out household took the nudge slot'; end if;
+
+  -- C7. Top 10% rounded up: TRUCK1 has 2 textable households, so 1 slot, and P1-007 (KULAY) outscores P2-014
+  delete from sms_outbox where kind = 'nudge' and household_id = any(v_houses);
+  update households set sms_opt_out = false where label = 'P1-007';
+  v_q := enqueue_nudges();
+  if v_q <> 1 or pg_temp.nudges('P1-007') <> 1 or pg_temp.nudges('P2-014') <> 0 then
+    raise exception 'FAIL: C7 top share: P1-007 %, P2-014 %', pg_temp.nudges('P1-007'), pg_temp.nudges('P2-014'); end if;
+  if position('mali ang kulay ng supot' in pg_temp.body('nudge:' || v_h07 || ':' || v_tom)) = 0 then raise exception 'FAIL: C7 P1-007 nudge names the wrong reason'; end if;
+
+  -- C8. Cooldown: a nudge 6 days ago blocks a new one, one 8 days ago doesn't
+  delete from sms_outbox where kind = 'nudge' and household_id = any(v_houses);
+  update households set consent_at = null where label = 'P1-007';
+  v_q := enqueue_nudges();
+  if v_q <> 1 then raise exception 'FAIL: C8 setup'; end if;
+  update sms_outbox set created_at = now() - interval '6 days', dedupe_key = 'smoke:old-nudge' where kind = 'nudge' and household_id = v_h14;
+  v_q := enqueue_nudges();
+  if v_q <> 0 then raise exception 'FAIL: C8 a nudge 6 days ago did not block a new one'; end if;
+  update sms_outbox set created_at = now() - interval '8 days' where dedupe_key = 'smoke:old-nudge';
+  v_q := enqueue_nudges();
+  if v_q <> 1 or pg_temp.nudges('P2-014') <> 2 then raise exception 'FAIL: C8 a nudge 8 days ago blocked a new one'; end if;
+
+  -- C9. Only TRUCK2 collects tomorrow: P5-031 (0.660) is nudged naming BENTA, but not while nudge_min_score
+  --     is above its score. TRUCK1 households get nothing new.
+  perform pg_temp.collect('TRUCK1', v_other);
+  perform pg_temp.collect('TRUCK2', v_day);
+  select pg_temp.nudges('P2-014') + pg_temp.nudges('P1-007') into v_n;
+  update settings set nudge_min_score = 0.7 where barangay_id = v_brgy;
+  v_q := enqueue_nudges();
+  if v_q <> 0 then raise exception 'FAIL: C9 a score below nudge_min_score was nudged'; end if;
+  update settings set nudge_min_score = 0.3 where barangay_id = v_brgy;
+  v_q := enqueue_nudges();
+  if v_q <> 1 or pg_temp.nudges('P5-031') <> 1 or pg_temp.nudges('P2-014') + pg_temp.nudges('P1-007') <> v_n then
+    raise exception 'FAIL: C9 TRUCK2 run queued %, P5-031 has %', v_q, pg_temp.nudges('P5-031'); end if;
+  if position('may mabebentang bote o lata' in pg_temp.body('nudge:' || v_h31 || ':' || v_tom)) = 0 then raise exception 'FAIL: C9 P5-031 nudge names the wrong reason'; end if;
+
+  -- C10. The nudges job runs at 11:00 UTC = 7:00 PM Manila
+  select string_agg(jobname || ' ' || schedule, ', ') into v_text from cron.job where active and jobname = 'nudges';
+  if v_text is distinct from 'nudges 0 11 * * *' then raise exception 'FAIL: C10 cron job: %', v_text; end if;
+
+  -- C11. Nothing went to app_errors
+  select count(*) - v_errors into v_n from app_errors;
+  if v_n <> 0 then raise exception 'FAIL: C11 % new app_errors rows, first: %', v_n, (select context from app_errors order by id desc limit 1); end if;
+end $$;
+
 rollback;
