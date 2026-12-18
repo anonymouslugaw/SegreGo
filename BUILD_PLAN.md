@@ -376,10 +376,10 @@ Every card's checklist must be ticked before its pull request is merged. Every c
   1. **P1 · Scoreboard** (1 h): `0010_scoreboard.sql` and part D of the smoke test. *Check:* Dry run: recipients and dedupe as in the J8 boxes. *Save:* `feat(j8): p1 scoreboard`
   2. **P2 · Push and check** (30 min): You run `supabase db push --remote`; check the cron job. *Check:* Every J8 box below ticked. *Save:* `test(j8): p2 scoreboard checks`
 - **Done when:**
-  - [ ] With checks this week in Puroks 1 and 2, `enqueue_scoreboard()` queues one leader SMS (Filipino) and one SMS per opted-in household, with the right rate, signed delta and top purok
-  - [ ] Running it twice in the same week queues nothing new
-  - [ ] On a day-1-to-7 date with `scoreboard_monthly_all = true`, every consenting household in those puroks gets it
-  - [ ] Cron job `scoreboard` shows in `cron.job`
+  - [x] With checks this week in Puroks 1 and 2, `enqueue_scoreboard()` queues one leader SMS (Filipino) and one SMS per opted-in household, with the right rate, signed delta and top purok
+  - [x] Running it twice in the same week queues nothing new
+  - [x] On a day-1-to-7 date with `scoreboard_monthly_all = true`, every consenting household in those puroks gets it
+  - [x] Cron job `scoreboard` shows in `cron.job`
 - **Starter prompt:**
   > Read RULES.md and task card J8 in BUILD_PLAN.md §6, and work through its phases one at a time, stopping at each save point. Then read PRD.md §6.7, then ARCHITECTURE.md §5.8 (`enqueue_scoreboard`) and §12. Create `0010_scoreboard.sql` and add part D to `supabase/tests/loop_smoke.sql` covering BUILD_PLAN.md task J8.
 
