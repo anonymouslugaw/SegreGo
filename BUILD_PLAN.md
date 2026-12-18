@@ -390,10 +390,10 @@ Every card's checklist must be ticked before its pull request is merged. Every c
 - **Files:** `.github/workflows/keepalive.yml`, `scripts/demo-scenario.ts`, `scripts/package.json` (script `demo:scenario`)
 - **Human steps:** add repo secrets `SUPABASE_URL` and `SUPABASE_ANON_KEY` in GitHub → Settings → Secrets → Actions; run the workflow once by hand.
 - **Phases** (save and push at the end of each one, §4.1):
-  1. **P1 · Keep-alive** (30 min): `.github/workflows/keepalive.yml`; you add the two GitHub secrets and run the workflow once. *Check:* The manual run is green. *Save:* `chore(j9): p1 keep-alive workflow`
+  1. **P1 · Keep-alive** (30 min): `.github/workflows/keepalive.yml`; you add the two GitHub secrets and run the workflow once. GitHub shows "Run workflow" (and runs the schedule) only once the file is on `main`, so the manual run happens after the J9 pull request merges; before that, Claude Code checks the same `ping` request returns HTTP 200. *Check:* The manual run is green. *Save:* `chore(j9): p1 keep-alive workflow`
   2. **P2 · Demo scenario** (30 min): `scripts/demo-scenario.ts` and its script in `scripts/package.json`. *Check:* Run it; no SMS queued; `P5-031` shows RE-CHECK. *Save:* `feat(j9): p2 demo scenario`
 - **Done when:**
-  - [ ] The workflow's manual run is green
+  - [ ] The workflow's manual run is green (after the merge to `main`)
   - [ ] `npm --prefix scripts run demo:scenario` resets activity and sets up the scenario in ARCHITECTURE.md §13 without sending any SMS
   - [ ] Today's TRUCK2 route then shows `P5-031` with a **RE-CHECK** badge (on any weekday, using the hidden force-route toggle)
 - **Starter prompt:**
