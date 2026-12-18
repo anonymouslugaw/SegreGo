@@ -168,7 +168,7 @@ Migrations follow the build order, so each task adds new files and never edits a
 | `0007_outbox.sql` | J5 | §5.7 outbox RPCs and the kick trigger, `call_function`, cron jobs `send-sms-sweep` and `cleanup-photos` |
 | `0008_inbound.sql` | J6 | §5.4 `handle_inbound` |
 | `0009_risk_nudges.sql` | J7 | View `risk_scores` and `enqueue_nudges` from §5.8, cron job `nudges` |
-| `0010_scoreboard.sql` | J8 | `enqueue_scoreboard` from §5.8, cron job `scoreboard` |
+| `0010_scoreboard.sql` | J8 | `enqueue_scoreboard(date)` from §5.8, cron job `scoreboard` |
 
 A fix to an already-pushed migration goes in a new file (`0011_fix_<what>.sql`, and so on).
 
@@ -976,36 +976,39 @@ begin
   return n;
 end $$;
 
-create or replace function enqueue_scoreboard() returns int
+create or replace function enqueue_scoreboard(p_today date default manila_today()) returns int
 language plpgsql security definer set search_path = public as $$
-declare v_this date := date_trunc('week', manila_today())::date; v_prev date := v_this - 7;
-        v_first_sunday boolean := extract(day from manila_today()) <= 7;
+declare v_this date := date_trunc('week', p_today)::date; v_prev date := v_this - 7;
+        v_first_sunday boolean := extract(day from p_today) <= 7;
         r record; t record; hh record; v_vars jsonb; v_delta int; n int := 0;
 begin
   for r in
     select p.id as purok_id, p.barangay_id, p.name, p.leader_phone, s.scoreboard_monthly_all,
-           100 - coalesce(cw.refusal_rate_pct, 0) as rate,
-           pw.refusal_rate_pct as prev_refusal
+           round(100.0 * (cw.first_pass_checks - cw.first_pass_refusals) / cw.first_pass_checks)::int as rate,
+           round(100.0 * (pw.first_pass_checks - pw.first_pass_refusals) / pw.first_pass_checks)::int as prev_rate
       from puroks p
       join settings s on s.barangay_id = p.barangay_id
       join purok_weekly cw on cw.purok_id = p.id and cw.week_start = v_this and cw.first_pass_checks > 0
       left join purok_weekly pw on pw.purok_id = p.id and pw.week_start = v_prev and pw.first_pass_checks > 0
+     order by p.barangay_id, p.sort_order
   loop
-    select pr.name, 100 - x.refusal_rate_pct as rate into t
+    select pr.name, round(100.0 * (x.first_pass_checks - x.first_pass_refusals) / x.first_pass_checks)::int as rate into t
       from purok_weekly x join puroks pr on pr.id = x.purok_id
      where x.barangay_id = r.barangay_id and x.week_start = v_this and x.first_pass_checks > 0
-     order by x.refusal_rate_pct asc, pr.sort_order limit 1;
-    v_delta := case when r.prev_refusal is null then 0 else round(r.rate - (100 - r.prev_refusal))::int end;
-    v_vars := jsonb_build_object('purok', r.name, 'rate', round(r.rate)::int,
+     order by x.first_pass_refusals::numeric / x.first_pass_checks, pr.sort_order limit 1;
+    v_delta := coalesce(r.rate - r.prev_rate, 0);   -- no checks last week: +0
+    v_vars := jsonb_build_object('purok', r.name, 'rate', r.rate,
                 'delta', case when v_delta >= 0 then '+' || v_delta else v_delta::text end,
-                'top', t.name, 'top_rate', round(t.rate)::int);
+                'top', t.name, 'top_rate', t.rate);
 
-    if r.leader_phone is not null then
+    if r.leader_phone is not null
+       and not exists (select 1 from households where phone = r.leader_phone and sms_opt_out) then
       if enqueue_sms(null, 'scoreboard', v_vars, 'scoreboard:leader:' || r.purok_id || ':' || v_this,
                      r.leader_phone, r.barangay_id, 'fil') is not null then n := n + 1; end if;
     end if;
     for hh in select id from households
                where purok_id = r.purok_id and consent_at is not null and not sms_opt_out and phone is not null
+                 and phone is distinct from r.leader_phone
                  and (scoreboard_opt_in or (v_first_sunday and r.scoreboard_monthly_all))
     loop
       if enqueue_sms(hh.id, 'scoreboard', v_vars, 'scoreboard:' || hh.id || ':' || v_this) is not null then
@@ -1016,6 +1019,8 @@ begin
   return n;
 end $$;
 ```
+
+`p_today` exists so tests can run fixed past weeks. pg_cron calls `enqueue_scoreboard()` with no argument, and only pg_cron and the service role can call it (no grant). Each rate is rounded once, from the counts, and the delta is this week's whole-number rate minus last week's, so the numbers in two Sunday texts always add up. A household whose phone is its own purok's leader phone gets only the leader text, and no leader text goes to a number whose household replied STOP.
 
 ### 5.9 Execute grants
 

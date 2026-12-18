@@ -151,8 +151,8 @@ All numbers below are **settings** (table `settings`), editable on the dashboard
 
 ### 6.7 Purok scoreboard
 
-- BR-22. The purok score for a week (Monday to Sunday) is `100 − first-pass refusal rate` in percent, rounded. The change ("delta") compares with the previous week in percentage points. Puroks with no checks that week are skipped.
-- BR-23. Every **Sunday at 6:00 PM Manila**: send the `scoreboard` SMS to each purok leader with a phone, and to households that opted in with SCORE.
+- BR-22. The purok score for a week (Monday to Sunday) is `100 − first-pass refusal rate` in percent, rounded. The change ("delta") compares with the previous week in percentage points. Puroks with no checks that week are skipped. The score is rounded once from the week's counts. The delta is this week's whole-number score minus last week's, or +0 if last week had no checks.
+- BR-23. Every **Sunday at 6:00 PM Manila**: send the `scoreboard` SMS to each purok leader with a phone, and to households that opted in with SCORE. A household whose phone is its purok leader's number gets only the leader text. No leader text goes to a number whose household replied STOP. A leader whose number belongs to no household can't stop the texts with STOP; the coordinator removes the leader phone.
 - BR-24. On the **first Sunday of the month** (day 1–7), also send it to every household with consent, if `scoreboard_monthly_all` is on (default **on**).
 
 ### 6.8 Consent, opt-out and quiet hours
