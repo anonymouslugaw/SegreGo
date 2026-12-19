@@ -195,7 +195,7 @@ The first word of the reply counts, any letter case, punctuation ignored ("ayos 
 | HALO | Halo-halo | Wet and dry mixed | `Shuffle` | amber `#B45309` | halo ang basa at tuyo | wet and dry mixed in one bag |
 | KULAY | Maling supot | Wrong bag color for the content | `Palette` | violet `#6D28D9` | mali ang kulay ng supot | wrong bag color |
 | BENTA | May mabebenta | Sellable bottles or cans thrown in | `Recycle` | green `#047857` | may mabebentang bote o lata | sellable bottles or cans |
-| PANGANIB | Mapanganib | Batteries, bulbs, spray cans | `TriangleAlert` | red `#B91C1C` | may mapanganib na basura | batteries, bulbs or sprays |
+| PANGANIB | Mapanganib | Batteries, bulbs, spray cans | `TriangleAlert` | red `#B91C1C` | baterya, bombilya o spray | batteries, bulbs or sprays |
 | MATULIS | Bubog / matulis | Unwrapped glass or sharp objects | `Scissors` | slate `#334155` | may bubog na walang balot | unwrapped glass or sharps |
 
 - The KULAY chip also shows the barangay's bag rule ("Basa: itim · Tuyo: puti").
@@ -222,11 +222,11 @@ Placeholders: `{brgy}` barangay signature (≤ 14 characters, e.g. `Brgy Maliwan
 | dispute_overturned | en | `{brgy}: Sorry, we got it wrong. The strike is removed and your garbage will be picked up on {day}.` | 110 |
 | recheck_failed | fil | `{brgy}: Hindi pa rin nakolekta sa re-check. Dahilan: {reason}. Susunod na regular na kolekta: {day}.` | 132 |
 | recheck_failed | en | `{brgy}: Still not collected on the re-check. Reason: {reason}. Next regular pass: {day}.` | 120 |
-| nudge | fil | `{brgy}: Paalala, may kolekta bukas. Madalas na dahilan ng hindi pagkuha sa inyo: {reason}. Salamat po!` | 129 |
+| nudge | fil | `{brgy}: Paalala, may kolekta bukas. Madalas na dahilan ng hindi pagkuha ng basura ninyo: {reason}. Salamat po!` | 137 |
 | nudge | en | `{brgy}: Reminder: collection is tomorrow. The usual reason your garbage was left: {reason}. Thank you!` | 130 |
 | scoreboard | fil | `{brgy}: Purok {purok} {rate}% maayos ngayong linggo ({delta} pts). Nangunguna: Purok {top} {top_rate}%. Reply STOP para huminto.` | 135 |
 | scoreboard | en | `{brgy}: Purok {purok} {rate}% sorted right this week ({delta} pts). Top: Purok {top} {top_rate}%. Reply STOP to opt out.` | 127 |
-| help | fil | `{brgy}: Mga reply: AYOS (naayos na), MALI (mali ang tala), SALAMAT (pasalamat sa crew), SCORE (lingguhang score), STOP (huminto).` | 137 |
+| help | fil | `{brgy}: Mga reply: AYOS (naayos na), MALI (mali ang tala), SALAMAT (magpasalamat sa crew), SCORE (lingguhang score), STOP (itigil ang text).` | 148 |
 | help | en | `{brgy}: Replies: AYOS (fixed it), MALI (record is wrong), SALAMAT (thank the crew), SCORE (weekly score), STOP (no more texts).` | 135 |
 | stop_ack | fil | `{brgy}: Hindi na kayo makakatanggap ng text mula sa amin. Reply START para bumalik.` | 91 |
 | stop_ack | en | `{brgy}: You will no longer get texts from us. Reply START to turn them back on.` | 87 |
