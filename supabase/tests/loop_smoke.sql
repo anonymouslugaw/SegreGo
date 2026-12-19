@@ -287,7 +287,7 @@ begin
   -- B2. hello gives help once; another unknown text, an empty text, or AYOS / MALI with no open tag the same day give nothing more
   v_res := pg_temp.reply('P2-014', 'hello');
   if v_res <> 'unknown_keyword' or pg_temp.queued('P2-014', 'help') <> 1 then raise exception 'FAIL: B2 hello gave %, % help', v_res, pg_temp.queued('P2-014', 'help'); end if;
-  if pg_temp.body('help:' || v_h || ':' || v_today) <> 'Brgy Maliwanag: Mga reply: AYOS (naayos na), MALI (mali ang tala), SALAMAT (pasalamat sa crew), SCORE (lingguhang score), STOP (huminto).' then
+  if pg_temp.body('help:' || v_h || ':' || v_today) <> 'Brgy Maliwanag: Mga reply: AYOS (naayos na), MALI (mali ang tala), SALAMAT (magpasalamat sa crew), SCORE (lingguhang score), STOP (itigil ang text).' then
     raise exception 'FAIL: B2 help text is wrong'; end if;
   for r in select * from (values ('Kumusta po', 'unknown_keyword'), ('', 'unknown_keyword'), ('ayos', 'ayos_no_open_tag'), ('MALI po', 'mali_no_open_tag')) as t(body, want) loop
     v_res := pg_temp.reply('P2-014', r.body);
@@ -533,7 +533,7 @@ begin
   v_q := enqueue_nudges();
   if v_q <> 1 or pg_temp.nudges('P2-014') <> 1 or pg_temp.nudges('P1-007') + pg_temp.nudges('P1-001') + pg_temp.nudges('P5-031') <> 0 then
     raise exception 'FAIL: C5 queued %, % for P2-014', v_q, pg_temp.nudges('P2-014'); end if;
-  if pg_temp.body('nudge:' || v_h14 || ':' || v_tom) is distinct from 'Brgy Maliwanag: Paalala, may kolekta bukas. Madalas na dahilan ng hindi pagkuha sa inyo: halo ang basa at tuyo. Salamat po!' then
+  if pg_temp.body('nudge:' || v_h14 || ':' || v_tom) is distinct from 'Brgy Maliwanag: Paalala, may kolekta bukas. Madalas na dahilan ng hindi pagkuha ng basura ninyo: halo ang basa at tuyo. Salamat po!' then
     raise exception 'FAIL: C5 nudge: %', pg_temp.body('nudge:' || v_h14 || ':' || v_tom); end if;
   v_q := enqueue_nudges();
   if v_q <> 0 or pg_temp.nudges('P2-014') <> 1 then raise exception 'FAIL: C5 a second run queued another nudge'; end if;
