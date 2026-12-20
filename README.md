@@ -4,8 +4,8 @@ When the garbage crew leaves a bag behind, SegreGo texts the household the exact
 
 Our entry for ArbiterHacks v1, Track 2: Rethinking Waste.
 
-- **Live app:** TODO(Fiona): Vercel URL (crew app at `/crew`, barangay dashboard at `/admin`)
-- **Demo video:** TODO(Fiona): video link
+- **Live app:** <https://segrego-eight.vercel.app> (crew app at `/crew`, barangay dashboard at `/admin`). Both need a team login, because the live system sends real texts to our phones. To click around yourself, run [mock mode](#mock-mode-no-backend-about-2-minutes).
+- **Demo video:** <https://www.youtube.com/watch?v=4qoh2apBiFc> (2:38)
 
 > Everything in the demo is fictional. Barangay Maliwanag doesn't exist, and the only phone numbers in the system belong to our team.
 
@@ -18,8 +18,6 @@ Three things are missing:
 1. **A specific reason, delivered to the household.** A sticker or a shout from the truck is easy to miss and doesn't say what to fix.
 2. **A fair way back.** Households can't say "fixed it, please come back" or "that was a mistake".
 3. **A record the barangay can act on.** Nobody counts refusals by reason and purok, so education campaigns are guesses.
-
-TODO(Fiona): add the F1 survey summary here, labeled "informal survey (n = …)", with no names or numbers of respondents.
 
 ## How it works
 
@@ -62,14 +60,45 @@ Built-in rules for fairness and privacy:
 
 ## Screenshots
 
-TODO(Fiona): screenshots from the **live** app, never mock mode. Suggested set:
+All from the live app during our test runs. Phone numbers are masked, and the barangay is fictional.
 
-1. Crew Today list with a RE-CHECK badge
-2. Reason sheet (the five reasons)
-3. The `oops` SMS on a keypad or Android phone, number cropped out
-4. Dashboard Overview
-5. Dispute queue
-6. Simulation page, with its SIMULATED label visible
+**Crew app (Filipino):** the Today list, and the reason sheet after a tap on **Hindi**
+
+<p>
+  <img src="screenshots/01-crew-today.png" alt="Crew app Today list with Nakolekta and Hindi buttons for each stop" width="48%">
+  <img src="screenshots/02-crew-reason-sheet.png" alt="Reason sheet with the five refusal reasons, each with an icon, a color and a word" width="48%">
+</p>
+
+**Resident SMS** on a team member's phone: START, AYOS, MALI, a second AYOS in the same month, SCORE and the Sunday purok score. The gateway number is hidden.
+
+<p>
+  <img src="screenshots/03a-sms-phone-start-ayos-mali.png" alt="SMS thread: START, ayos po and MALI replies with the system's answers in Filipino" width="32%">
+  <img src="screenshots/03b-sms-phone-second-chance-score.png" alt="SMS thread: second chance already used, SCORE confirmation and the weekly purok score" width="32%">
+</p>
+
+**Barangay dashboard, Overview:** refusal rate, reasons and SMS this week
+
+![Dashboard overview](screenshots/04-dashboard-overview.png)
+
+**SMS log:** masked numbers, delivery status and a dedupe key on every text
+
+![SMS log](screenshots/06-dashboard-sms-log.png)
+
+**Disputes:** a MALI reply the coordinator overturned
+
+![Disputes](screenshots/05-dashboard-disputes.png)
+
+**Households:** consent, strike points and the risk score behind the reminders
+
+![Households](screenshots/07-dashboard-households.png)
+
+**Settings:** the bag-color rule is a setting
+
+![Bag color settings](screenshots/09-dashboard-settings-bag-colors.png)
+
+**Simulation (SIMULATED):** 8 weeks, whole barangay, assumptions on screen
+
+![Simulation](screenshots/10-dashboard-simulation.png)
 
 ## Architecture
 
@@ -153,6 +182,8 @@ Run this once after cloning (Claude Code won't run anything until you do):
 Then follow `BUILD_PLAN.md` §3 and §4. `RULES.md` holds the rules for Claude Code in this repo.
 
 ## Team
+
+Built by team PestoNoelle.
 
 - **Jace**: backend (database, rules, SMS)
 - **Eiko**: crew app, app shell, SMS wording
